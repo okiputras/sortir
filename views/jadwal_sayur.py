@@ -131,13 +131,24 @@ for row in produk_rows:
         "Tambah jam 12 siang": bulat(siang_dipakai),
         "Total/hari": bulat(pagi_dipakai + siang_dipakai),
         "_is_kg": is_kg,  # internal -- cuma dipakai buat urutan, dibuang sblm tampil
+        "_norm": n,       # internal -- cocokkan ke URUTAN_ATAS
     })
 
 if not baris_jadwal:
     st.info("Belum ada produk di tab Produk yang cocok dengan histori penjualan.")
 else:
-    # satuan dulu, baru kg an -- dlm tiap kelompok diurutkan dari yg paling laris
-    baris_jadwal.sort(key=lambda b: (b["_is_kg"], -b["Total/hari"]))
+    # Sayur daun yg paling sering disiapkan selalu di baris teratas, dalam urutan
+    # ini (permintaan owner 2026-11-29), supaya staff tidak perlu mencarinya.
+    # Dicocokkan persis per nama: "sawi" tidak ikut menarik "sawi putih kg an".
+    # Sisanya: satuan dulu, baru kg an -- dlm tiap kelompok dari yg paling laris.
+    URUTAN_ATAS = ["bayam", "kangkung", "sawi", "selada air"]
+
+    def _urutan(b):
+        if b["_norm"] in URUTAN_ATAS:
+            return (0, URUTAN_ATAS.index(b["_norm"]), 0)
+        return (1, b["_is_kg"], -b["Total/hari"])
+
+    baris_jadwal.sort(key=_urutan)
     dipakai = [b for b in bulan_ada_pagi if b not in bulan_dikecualikan][:jadwal_bulan]
     st.caption(
         f"Data **{jadwal_cabang}** dipakai dari {len(dipakai)} bulan terakhir yang ada: "
@@ -155,7 +166,7 @@ else:
     for _, grp in df_jadwal.groupby("_is_kg"):
         top_idx = grp.nlargest(N_PRIORITAS, "Total/hari").index
         df_jadwal.loc[top_idx, "Prioritas"] = "🔥 Prioritas"
-    df_jadwal = df_jadwal.drop(columns=["_is_kg"])
+    df_jadwal = df_jadwal.drop(columns=["_is_kg", "_norm"])
     df_jadwal = df_jadwal[["Produk", "Prioritas", "Satuan", "Siapkan jam 4 pagi",
                             "Tambah jam 12 siang", "Total/hari"]]
     st.caption(f"🔥 **Prioritas** = {N_PRIORITAS} produk paling laris per kelompok (satuan/kg-an) -- cek & siapkan ini dulu.")
