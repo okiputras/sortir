@@ -112,6 +112,14 @@ KONS_SUPPLIER_HEADER = ["ID", "Nama Supplier", "No HP", "Sistem Bayar", "Aktif",
 KONS_PRODUK_SHEET = "Konsinyasi Produk"
 KONS_PRODUK_HEADER = ["ID", "Supplier ID", "Cabang", "Nama Produk", "Harga Titip", "Harga Jual", "Aktif", "Dibuat"]
 
+# Permintaan sayur siang antar cabang (views/permintaan_sayur.py). Satu baris per
+# produk per permintaan, ±4 baris sehari per cabang, jadi tidak dipecah per bulan.
+PERMINTAAN_SAYUR_SHEET = "Permintaan Sayur"
+PERMINTAAN_SAYUR_HEADER = [
+    "Session ID", "Tanggal", "Cabang", "Minta ke", "Nama", "Produk",
+    "Sisa", "Kebutuhan", "Minta", "Timestamp",
+]
+
 
 def _secrets_available() -> bool:
     # Mengakses st.secrets tanpa file secrets.toml sama sekali akan raise
@@ -704,3 +712,33 @@ def simpan_konsinyasi_master(jenis: str, rows: list[dict]) -> None:
         ws.add_rows(len(values) - ws.row_count + 50)
     ws.update(values, "A1", value_input_option="RAW")
     load_konsinyasi_master.clear()
+
+
+@st.cache_data(ttl=30, show_spinner=False)
+def load_permintaan_sayur() -> list[dict]:
+    """Semua permintaan sayur siang. Tab belum ada (fitur belum pernah dipakai)
+    dianggap kosong; dicek dari daftar tab tersimpan, jadi tidak menambah
+    request."""
+    if _find_sheet(PERMINTAAN_SAYUR_SHEET) is None:
+        return []
+    records = _to_records(_batch_get_values([PERMINTAAN_SAYUR_SHEET])[0])
+    return [r for r in records if r.get("Session ID")]
+
+
+def append_permintaan_sayur(rows: list[dict]) -> None:
+    """Tambah satu permintaan (satu baris per produk) di akhir tab "Permintaan
+    Sayur"; tab dibuat saat pertama kali menyimpan. RAW, bukan USER_ENTERED:
+    Tanggal tetap teks "YYYY-MM-DD" dan tidak ikut format tanggal lokal sheet
+    (lihat catatan _bulan_rapi di CLAUDE.md)."""
+    ws = _find_sheet(PERMINTAAN_SAYUR_SHEET)
+    if ws is None:
+        ws = get_spreadsheet().add_worksheet(
+            title=PERMINTAAN_SAYUR_SHEET, rows=500, cols=len(PERMINTAAN_SAYUR_HEADER)
+        )
+        ws.update([PERMINTAAN_SAYUR_HEADER], "A1")
+        _worksheets.clear()
+    ws.append_rows(
+        [[r.get(c, "") for c in PERMINTAAN_SAYUR_HEADER] for r in rows],
+        value_input_option="RAW",
+    )
+    load_permintaan_sayur.clear()

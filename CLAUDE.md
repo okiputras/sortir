@@ -14,7 +14,7 @@ A Streamlit app for Airin Fresh Mart, a 2-branch grocery/vegetable store (**SULF
 - Re-sync `PenjualanBulanan` from raw Kasir Pintar exports: `python3 backfill_penjualan.py`. It always rewrites both branches; add `--dry-run` to preview. There is no per-branch option.
 - Move new Kasir Pintar exports from `~/Downloads` into `data-sulfat/` / `data-piranha/`: `python3 ambil_unduhan.py --pindah`. It then runs the backfill once. `--tanpa-backfill` skips that step, and `--salin` (copy instead of move) never runs it.
 - Deploy target is Railway (see `Procfile`); no separate build step.
-- Tests cover only the consignment math and the month labels of the sales history. Run `python3 tests/test_konsinyasi.py` and `python3 tests/test_sales_history.py`, or `pytest tests/` if pytest is installed. None of them needs Google Sheets. No linter or type checker is configured.
+- Tests cover only the consignment math, the month labels of the sales history and the vegetable-request math. Run `python3 tests/test_konsinyasi.py`, `python3 tests/test_sales_history.py` and `python3 tests/test_permintaan_sayur.py`, or `pytest tests/` if pytest is installed. None of them needs Google Sheets. No linter or type checker is configured.
 
 ## Credentials
 
@@ -51,7 +51,7 @@ Every page that writes a Cabang, Nama or Tanggal therefore follows two rules:
 - Each of those four **auto-splits by month**: writes always target `<Base>_MM_YYYY` (created on first write of a new month), while reads merge the legacy un-suffixed sheet (if one still exists from before this split existed) with every monthly sheet, chronologically (`_data_sheets`). This keeps any single sheet from growing unbounded.
 - Deletes are physical (`deleteDimension`), not soft — protected by a single-cell lock in the `_Lock` tab (`_acquire_lock`/`_release_lock`) because deleting shifts row indices, and two concurrent deletes racing would otherwise corrupt each other. Rows are matched and removed by `Session ID`.
 - Bulk reads batch across every monthly sheet in one `values.batchGet` call (`_batch_get_records`) rather than one request per sheet, so the request count stays flat as monthly sheets accumulate.
-- `Produk`, `Cabang`, `Karyawan`, `ProdukMapping`, `PenjualanBulanan`, `Konsinyasi Supplier`, `Konsinyasi Produk`, `_Lock` are **not** month-split and are read/written directly by whichever module owns them.
+- `Produk`, `Cabang`, `Karyawan`, `ProdukMapping`, `PenjualanBulanan`, `Konsinyasi Supplier`, `Konsinyasi Produk`, `Permintaan Sayur`, `_Lock` are **not** month-split and are read/written directly by whichever module owns them.
 - **Read quota.** Every app session *and* every local script share one service account, and Google caps it at ~60 read requests per minute. Going over that crashed pages with a 429 in production on 2026-11-08.
   - `_RetryHTTPClient` waits and retries 429s (and 5xx on GETs) for about a minute instead of crashing. `LOCK_TIMEOUT_SECONDS` must stay above that retry budget.
   - The worksheet list is cached (`_worksheets`, cleared when the app creates a tab).
@@ -125,11 +125,23 @@ The page replaces the paper consignment cards for goods suppliers leave on consi
 - **IDs carry a letter prefix.** Supplier IDs start with `S`, product IDs with `P`, because `numericise_all` turns IDs like `1e5…` into floats.
 - **Supplier rows stay text.** They are written with `RAW` and read back without numericise, so a phone number like `0812…` keeps its leading zero.
 
+### Permintaan Sayur Siang (`views/permintaan_sayur.py`, `permintaan_sayur.py`)
+
+At 10:00 the requesting branch (usually PIRANHA) counts what is left of bayam, kangkung, sawi and selada air. The page shows how much will still sell until closing, and how much to ask the other branch for. The math lives in `permintaan_sayur.py` (pure functions, tested).
+- **Formula:** `ceil((share of Pagi sold 10:00–11:59 × Pagi trend + Siang trend) × (1 + buffer))`, then `request = max(0, need − left on shelf)`.
+  - The averages come from `trend_avg_qty`, the same as Jadwal Sayur, but over the last 2 months by default (owner's request). With fewer than 3 months it returns the plain average, not the trend line.
+  - The buffer default is 20%, the satuan buffer of both branches.
+- **Why a share constant:** `PenjualanBulanan` only splits sales into Pagi and Siang. The 10:00–11:59 share of Pagi is therefore a constant per branch and product (`PORSI_PAGI_SETELAH_JAM_10`), measured from Kasir Pintar exports of 1 Sep–23 Nov 2026. Recompute it from the exports if shopping hours shift.
+- **Storage:** each save appends one row per product to the `Permintaan Sayur` tab.
+  - The tab is created on first save and written RAW, so `Tanggal` stays `YYYY-MM-DD`.
+  - There is no delete. Saving again on the same date is a correction: the latest request per branch is what the "Permintaan hari ini" section shows to the supplying branch.
+- **Form rules:** the page writes Cabang, Nama and Tanggal, so it follows the `ingat_pilihan` / `index=None` rules above.
+
 ### Auth
 
 Two independent session-based gates (`st.session_state`, no real user accounts):
 - `ops_authenticated` (env vars `OPS_USERNAME`/`OPS_PASSWORD`, default `oki`/`oki`) gates **Update Harga**, **Pengeluaran Operasional**, **Laporan Sortir**, **Laporan Operasional** — owner-only, financial data.
-- **Input Sortir**, **Laporan Transaksi Harian**, **Jadwal Sayur Pagi/Siang** are open to all staff, no login.
+- **Input Sortir**, **Laporan Transaksi Harian**, **Jadwal Sayur Pagi/Siang**, **Permintaan Sayur Siang** are open to all staff, no login.
 - **Kartu Konsinyasi** is open to all staff for recording visits. Owner login is needed for its "Kelola supplier & produk" tab, because `Harga Titip` decides what suppliers get paid, and for deleting a visit older than today.
 
 ### One-off scripts (not part of the running app)

@@ -23,6 +23,7 @@ pg = st.navigation(
         st.Page("views/input_sortir.py", title="Input Sortir", icon="🥬"),
         st.Page("views/kartu_konsinyasi.py", title="Kartu Konsinyasi", icon="🤝"),
         st.Page("views/jadwal_sayur.py", title="Jadwal Sayur Pagi/Siang", icon="⏰"),
+        st.Page("views/permintaan_sayur.py", title="Permintaan Sayur Siang", icon="🧺"),
         st.Page(
             "views/pengeluaran_operasional.py",
             title="Pengeluaran Operasional",
