@@ -51,8 +51,19 @@ FALLBACK_BUFFER = 10
 # kategori -- di sana masuk "pembungkus" bareng foam, kertas minyak, dll. yang
 # tetap ikut -- jadi dikenali dari nama barangnya. "tanpa plastik" (mis. lemon
 # California) bukan barang plastik, jadi dikecualikan dari aturan nama itu.
-KATEGORI_TANPA_PROYEKSI = {"titipan", "sayuran", "aice", "media tanam", "frozen"}
-NAMA_TANPA_PROYEKSI = re.compile(r"\bkresek\b|(?<!tanpa )\bplastik\b", re.I)
+#
+# Permintaan owner 1 Des 2026: beras dan merk Bamboe, Ajinomoto, Sajiku, Kobe,
+# Sasa, Belibis, Koepoe juga tidak ikut. Merk dikenali dari kata di nama barang.
+# Beras dari kategori "beras" DAN dari nama yang diawali "beras", karena
+# beberapa beras karungan belum berkategori (mis. "Beras mentari 10kg"). Hanya
+# awal nama: "tepung beras" dan "wortel berastagi" tetap ikut.
+KATEGORI_TANPA_PROYEKSI = {"titipan", "sayuran", "aice", "media tanam", "frozen", "beras"}
+NAMA_TANPA_PROYEKSI = re.compile(
+    r"\bkresek\b|(?<!tanpa )\bplastik\b"
+    r"|\b(bamboe|ajinomoto|sajiku|kobe|sasa|belibis|koepoe)\b"
+    r"|^\s*beras\b",
+    re.I,
+)
 
 st.title("💰 Update Harga (Olshopin)")
 
@@ -247,7 +258,8 @@ st.header("📦 Proyeksi Stok Habis")
 st.caption(
     "Semua produk di **katalog Olshopin cabang terpilih** (bukan cuma yang ada "
     "di tab Produk -- termasuk indomie, saori, dan barang sembako/kemasan lain; "
-    "kecuali titipan, sayuran, aice, media tanam, frozen, kresek & plastik) "
+    "kecuali titipan, sayuran, aice, media tanam, frozen, beras, kresek & plastik, "
+    "serta merk Bamboe, Ajinomoto, Sajiku, Kobe, Sasa, Belibis, Koepoe) "
     "dibandingkan stok real-time-nya dengan rata-rata penjualan **bertren** "
     "(bukan rata-rata datar -- cabang yang penjualannya lagi naik/turun tidak "
     "ketarik ke rata-rata lama), supaya kelihatan produk apa saja yang harus "
@@ -320,7 +332,8 @@ else:
             catalog_cabang = {k: v for k, v in catalog_cabang.items() if k not in disaring}
             st.caption(
                 f"{len(disaring):,}".replace(",", ".") + " produk tidak ikut dihitung: kategori "
-                "titipan, sayuran, aice, media tanam, frozen, serta barang kresek & plastik."
+                "titipan, sayuran, aice, media tanam, frozen, beras, barang kresek & plastik, "
+                "serta merk Bamboe, Ajinomoto, Sajiku, Kobe, Sasa, Belibis, Koepoe."
             )
             st.caption(
                 f"Katalog Olshopin {cabang_pilih}: {len(catalog_cabang):,} produk. "
