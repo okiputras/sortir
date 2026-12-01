@@ -119,14 +119,20 @@ def _ws():
     return sh.worksheet(SHEET_NAME)
 
 
-@st.cache_data(ttl=600, show_spinner=False)
+@st.cache_resource(ttl=600, show_spinner=False)
 def load_all() -> list[dict]:
     """Disimpan 10 menit. Jadwal Sayur & Proyeksi Stok Habis memanggil ini
     3-4 kali per klik (tiap kali = 3 request baca + puluhan ribu baris), dan
     dulu itulah yang menghabiskan kuota baca Google per menit. Isinya cuma
     berubah saat upload/backfill; tulisan lewat aplikasi membersihkan cache
     ini sendiri (replace_month, ensure_periode_seeded). Sesudah
-    backfill_penjualan.py dari lokal, angka baru muncul paling lambat 10 menit."""
+    backfill_penjualan.py dari lokal, angka baru muncul paling lambat 10 menit.
+
+    cache_resource, bukan cache_data: semua pemanggil memakai SATU list yang
+    sama. cache_data membuat salinan baru tiap panggilan, ±40 MB untuk 60 rb
+    baris (Des 2026), dan satu klik Jadwal Sayur memanggil ini 6 kali. Itulah
+    penyebab RAM Railway naik ke ±1 GB. Akibatnya hasil ini JANGAN diubah:
+    saring ke list baru, jangan append/ubah dict-nya."""
     return _rapikan(_ws().get_all_records())
 
 

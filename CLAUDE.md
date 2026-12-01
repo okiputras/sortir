@@ -13,7 +13,7 @@ A Streamlit app for Airin Fresh Mart, a 2-branch grocery/vegetable store (**SULF
 - One-time new-spreadsheet bootstrap: `python3 setup_gsheet.py` (creates the base tabs; see caveat under Data model)
 - Re-sync `PenjualanBulanan` from raw Kasir Pintar exports: `python3 backfill_penjualan.py`. It always rewrites both branches; add `--dry-run` to preview. There is no per-branch option.
 - Move new Kasir Pintar exports from `~/Downloads` into `data-sulfat/` / `data-piranha/`: `python3 ambil_unduhan.py --pindah`. It then runs the backfill once. `--tanpa-backfill` skips that step, and `--salin` (copy instead of move) never runs it.
-- Deploy target is Railway (see `Procfile`); no separate build step.
+- Deploy target is Railway (see `Procfile`); no separate build step. Railway bills RAM per minute (±$10 per GB per month), so memory is the cost. The `Procfile` sets `MALLOC_ARENA_MAX=2` to keep threaded Streamlit from bloating RAM.
 - Tests cover only the consignment math, the month labels of the sales history and the vegetable-request math. Run `python3 tests/test_konsinyasi.py`, `python3 tests/test_sales_history.py` and `python3 tests/test_permintaan_sayur.py`, or `pytest tests/` if pytest is installed. None of them needs Google Sheets. No linter or type checker is configured.
 
 ## Credentials
@@ -56,7 +56,7 @@ Every page that writes a Cabang, Nama or Tanggal therefore follows two rules:
   - `_RetryHTTPClient` waits and retries 429s (and 5xx on GETs) for about a minute instead of crashing. `LOCK_TIMEOUT_SECONDS` must stay above that retry budget.
   - The worksheet list is cached (`_worksheets`, cleared when the app creates a tab).
   - Produk/Cabang/Karyawan come from one batched read (`_load_master`, 60 s TTL; call `clear_master_cache()` after writing to them).
-  - `sales_history.load_all` is cached for 10 minutes.
+  - `sales_history.load_all` is cached for 10 minutes as one shared `st.cache_resource` object, so never mutate its rows. As `st.cache_data` it handed every caller a fresh ±40 MB copy, six per Jadwal Sayur click. That kept Railway RAM near 1 GB, ±$7 a month in November 2026.
   - Keep new read paths batched and cached: an uncached read in a page body runs on every click.
 
 ### Master data tabs
