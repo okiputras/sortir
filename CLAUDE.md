@@ -13,7 +13,7 @@ A Streamlit app for Airin Fresh Mart, a 2-branch grocery/vegetable store (**SULF
 - One-time new-spreadsheet bootstrap: `python3 setup_gsheet.py` (creates the base tabs; see caveat under Data model)
 - Re-sync `PenjualanBulanan` from raw Kasir Pintar exports: `python3 backfill_penjualan.py`. It always rewrites both branches; add `--dry-run` to preview. There is no per-branch option.
 - Move new Kasir Pintar exports from `~/Downloads` into `data-sulfat/` / `data-piranha/`: `python3 ambil_unduhan.py --pindah`. It then runs the backfill once. `--tanpa-backfill` skips that step, and `--salin` (copy instead of move) never runs it.
-- Deploy target is Railway (see `Procfile`); no separate build step. Railway bills RAM per minute (±$10 per GB per month), so memory is the cost. The `Procfile` sets `MALLOC_ARENA_MAX=2` to keep threaded Streamlit from bloating RAM.
+- Deploy target is Railway (see `Procfile`); no separate build step. Railway bills RAM per minute (±$10 per GB per month), so memory is the cost. The `Procfile` sets `MALLOC_ARENA_MAX=2` and turns off Streamlit's file watcher, which production doesn't need. On Linux, `hemat_memori.lepas_memori()` (called at the top of `app.py`) runs glibc `malloc_trim` at most once a minute. In December 2026 the app used ±240 MB locally with three sessions on every page, but Railway showed ±670 MB because glibc kept freed memory.
 - Tests cover only the consignment math, the month labels of the sales history and the vegetable-request math. Run `python3 tests/test_konsinyasi.py`, `python3 tests/test_sales_history.py` and `python3 tests/test_permintaan_sayur.py`, or `pytest tests/` if pytest is installed. None of them needs Google Sheets. No linter or type checker is configured.
 
 ## Credentials

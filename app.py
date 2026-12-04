@@ -9,8 +9,13 @@ Jalankan:
 
 import streamlit as st
 
+import hemat_memori
+
 # Layout hanya diatur di sini, untuk semua halaman (lihat CLAUDE.md).
 st.set_page_config(page_title="Toko Sayur", page_icon="🥬", layout="centered")
+
+# Railway menagih RAM per menit; lihat hemat_memori.py.
+hemat_memori.lepas_memori()
 
 pg = st.navigation(
     [
