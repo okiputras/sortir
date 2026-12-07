@@ -14,6 +14,7 @@ import pandas as pd
 import streamlit as st
 
 import ingat_pilihan
+import notif_telegram
 from gsheet_client import (
     append_session,
     delete_session,
@@ -248,6 +249,21 @@ if st.button("Simpan", type="primary", disabled=not (preview_rows and cabang and
         st.success("Sesi berhasil diupdate.")
     else:
         st.success("Data berhasil disimpan.")
+
+    # Notifikasi Telegram ke owner kalau satu sesi di atas batas (notif_telegram.py).
+    # Total sehari dihitung dari data yang dimuat di awal run ini (sebelum simpan),
+    # tanpa sesi ini sendiri supaya edit tidak terhitung dua kali.
+    if total > notif_telegram.batas_sortir():
+        hari_ini = total
+        if not sortir_df.empty:
+            lain = sortir_df[(sortir_df["Tanggal"].astype(str) == tanggal.isoformat())
+                             & (sortir_df["Cabang"] == cabang)
+                             & (sortir_df["Session ID"] != session_id)]
+            hari_ini += pd.to_numeric(lain["Subtotal"], errors="coerce").fillna(0).sum()
+        notif_telegram.kirim(notif_telegram.pesan_sortir(
+            new_rows, total, now, diubah=bool(st.session_state.editing_session_id),
+            total_hari_ini=hari_ini,
+        ))
 
     reset_form()
     st.rerun()
