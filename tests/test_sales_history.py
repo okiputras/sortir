@@ -83,6 +83,16 @@ def test_replace_month_menimpa_label_pendek():
     assert [r["Qty"] for r in sheet.rows if r["Periode"] == "Total"] == [500]   # periode lain utuh
 
 
+def test_laju_saat_ada_barang_abaikan_bulan_stok_habis():
+    # MIE INDOMIE RENDANG SULFAT Jun-Nov 2026: habis 11 Sep, Okt-Nov nol
+    seri = [(0, 0.93), (1, 0.84), (2, 0.84), (3, 0.2), (4, 0.0), (5, 0.0)]
+    assert SH.laju_saat_ada_barang(seri) == 0.84          # median bulan yang ada penjualannya
+    assert SH.bulan_terakhir_laku(seri) == 3              # September
+    assert SH.laju_saat_ada_barang([(0, 0.0), (1, 0.0)]) == 0.0
+    assert SH.bulan_terakhir_laku([(0, 0.0)]) is None
+    assert SH.laju_saat_ada_barang([(0, 1.0), (1, 3.0)]) == 2.0   # genap: rata-rata dua tengah
+
+
 if __name__ == "__main__":
     uji = [f for n, f in sorted(globals().items()) if n.startswith("test_") and callable(f)]
     for f in uji:

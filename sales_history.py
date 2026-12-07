@@ -301,6 +301,25 @@ def monthly_series(cabang: str, months: int = 6, periode: str = "Total",
     return out
 
 
+def laju_saat_ada_barang(seri) -> float:
+    """Median qty/hari dari bulan-bulan yang ADA penjualannya (seri dari
+    monthly_series). Untuk produk yang stoknya habis: bulan kosong sesudah
+    stok habis bukan tanda tidak laku, jadi tidak ikut dihitung. Median, bukan
+    rata-rata, supaya bulan stok habis di tengah bulan (penjualan setengah)
+    tidak menarik angkanya ke bawah."""
+    pos = sorted(y for _, y in seri if y > 0)
+    if not pos:
+        return 0.0
+    m = len(pos) // 2
+    return pos[m] if len(pos) % 2 else (pos[m - 1] + pos[m]) / 2
+
+
+def bulan_terakhir_laku(seri):
+    """bulan_index terakhir yang ada penjualannya, atau None."""
+    idx = [x for x, y in seri if y > 0]
+    return max(idx) if idx else None
+
+
 def _linreg_nilai_terakhir(titik):
     """titik: [(x, y), ...]. Regresi least-squares sederhana (tanpa numpy),
     kembalikan (y_prediksi_di_x_terbesar, slope) -- y DIHALUSKAN di titik

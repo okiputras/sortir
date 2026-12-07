@@ -14,7 +14,7 @@ A Streamlit app for Airin Fresh Mart, a 2-branch grocery/vegetable store (**SULF
 - Re-sync `PenjualanBulanan` from raw Kasir Pintar exports: `python3 backfill_penjualan.py`. It always rewrites both branches; add `--dry-run` to preview. There is no per-branch option.
 - Move new Kasir Pintar exports from `~/Downloads` into `data-sulfat/` / `data-piranha/`: `python3 ambil_unduhan.py --pindah`. It then runs the backfill once. `--tanpa-backfill` skips that step, and `--salin` (copy instead of move) never runs it.
 - Deploy target is Railway (see `Procfile`); no separate build step. Railway bills RAM per minute (±$10 per GB per month), so memory is the cost. The `Procfile` sets `MALLOC_ARENA_MAX=2` and turns off Streamlit's file watcher, which production doesn't need. On Linux, `hemat_memori.lepas_memori()` (called at the top of `app.py`) runs glibc `malloc_trim` at most once a minute. In December 2026 the app used ±240 MB locally with three sessions on every page, but Railway showed ±670 MB because glibc kept freed memory.
-- Tests cover only the consignment math, the month labels of the sales history and the vegetable-request math. Run `python3 tests/test_konsinyasi.py`, `python3 tests/test_sales_history.py` and `python3 tests/test_permintaan_sayur.py`, or `pytest tests/` if pytest is installed. None of them needs Google Sheets. No linter or type checker is configured.
+- Tests cover only the consignment math, the month labels of the sales history, the vegetable-request math and the Telegram sortir message. Run `python3 tests/test_konsinyasi.py`, `python3 tests/test_sales_history.py`, `python3 tests/test_permintaan_sayur.py` and `python3 tests/test_notif_telegram.py`, or `pytest tests/` if pytest is installed. None of them needs Google Sheets. No linter or type checker is configured.
 
 ## Credentials
 
@@ -24,6 +24,8 @@ A Streamlit app for Airin Fresh Mart, a 2-branch grocery/vegetable store (**SULF
 3. Local files `service_account.json` + `spreadsheet_id.txt` — local dev.
 
 All three are gitignored. For local dev, drop the two files in the repo root.
+
+Telegram notifications (`notif_telegram.py`) read the env vars `TELEGRAM_BOT_TOKEN` and `TELEGRAM_CHAT_ID`, set in Railway Variables. Without them the app sends nothing and works as usual. An Input Sortir session whose total exceeds Rp50.000 (override with `SORTIR_NOTIF_MIN`) is sent to the owner, edits included. Sending runs in a background thread with a timeout, so Telegram can never block or fail a save.
 
 ## Architecture
 
@@ -80,6 +82,8 @@ A product counts as "kg" if the `tipe` column says so explicitly, otherwise if i
 `PenjualanBulanan` stores one row per `(Cabang, Bulan, Produk, Periode)` with total `Qty` and the day-count that month's source data covers. `Periode` is `Total` / `Pagi` (before noon) / `Siang` (noon+); it was added after the original schema and is deliberately the **last** column so pre-existing rows (which predate it) still parse correctly as `Total` (see the comment above `HEADER`). Uploading a `(cabang, bulan, periode)` combination again **replaces** it (`replace_month`), it never appends — re-uploading a corrected export is always safe.
 
 The sheet is auto-seeded from `sales_history_seed.json` (pre-aggregated from `data-sulfat/`/`data-piranha/`) the *first time it's ever created* — this seeding does not re-run once the sheet exists, so an updated seed file never propagates to an already-existing sheet automatically. This has caused real drift in production (a branch silently missing months of history) — `backfill_penjualan.py` exists specifically to force a re-sync from the raw exports when that happens; reach for it (or extend it) rather than re-seeding by hand.
+
+A product out of stock sells nothing, so its trend drops to 0 and Proyeksi Stok Habis used to drop it from the order list for good. Example: MIE INDOMIE RENDANG at SULFAT ran out on 11 Sep 2026. Products with Olshopin stock ≤ 0 and no trend now go to a separate "Stok 0 tapi pernah laku" table. Their rate is `laju_saat_ada_barang`: the median qty/day over the last 6 months that had sales.
 
 `trend_avg_qty()` is the forecasting primitive both Jadwal Sayur and Proyeksi Stok Habis build on: it returns a flat average (qty/day) alongside a trend-adjusted value (simple linear regression over monthly qty/day, evaluated at the *last observed* month — not extrapolated forward, deliberately conservative) so a branch with real momentum isn't dragged toward a stale flat average. Falls back to the flat average below `min_bulan_tren` (default 3) months of history for a product.
 

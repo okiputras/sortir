@@ -45,6 +45,7 @@ DEFAULT_BUFFER = {
     ("PIRANHA", "kg"): 55, ("PIRANHA", "satuan"): 20,
 }
 FALLBACK_BUFFER = 10
+BULAN_SINGKAT = ["", "Jan", "Feb", "Mar", "Apr", "Mei", "Jun", "Jul", "Agu", "Sep", "Okt", "Nov", "Des"]
 
 # Tidak ikut Proyeksi Stok Habis (permintaan owner, 1 Nov 2026). Kategori dibaca
 # dari Olshopin (sama dgn kategori di Kasir Pintar). Kresek & plastik BUKAN
@@ -362,7 +363,18 @@ else:
             histori_map = SH.bulan_histori(
                 cabang_pilih, months=n_bulan, exclude_bulan=bulan_dikecualikan,
             )
-            baris, tanpa_histori = [], []
+            # Stok 0 tapi pernah laku (permintaan owner 7 Des 2026). Barang yang
+            # habis di rak tidak terjual, jadi tren bulan terakhir ikut nol dan
+            # proyeksi di atas menganggapnya tidak laku -- tidak pernah disarankan
+            # order lagi. Contoh: MIE INDOMIE RENDANG SULFAT, 26 pcs Agustus, habis
+            # 11 September, sejak itu "tidak laku". Lajunya diambil dari bulan-bulan
+            # yang ada penjualannya dalam 6 bulan terakhir (SH.laju_saat_ada_barang).
+            BULAN_LIHAT_HABIS = 6
+            seri_6bln = SH.monthly_series(
+                cabang_pilih, months=BULAN_LIHAT_HABIS, exclude_bulan=bulan_dikecualikan,
+            )
+            bulan_6 = sorted([b for b in bulan_ada if b not in bulan_dikecualikan][:BULAN_LIHAT_HABIS])
+            baris, tanpa_histori, habis_laku = [], [], []
             for nama_ol, (harga_jual, stok) in catalog_cabang.items():
                 n = S.norm(nama_ol)
                 v = trend_map.get(n) or trend_map.get(S._strip_kg(n))  # sama spt pencocokan harga di atas
@@ -394,7 +406,26 @@ else:
                     "Rata² Historis (flat)": bulat(flat),
                     "Proyeksi Habis (hari)": round(hh, 1) if hh is not None else None,
                 }
-                (baris if hh is not None else tanpa_histori).append(item)
+                if hh is not None:
+                    baris.append(item)
+                    continue
+                seri = (seri_6bln.get(n) or seri_6bln.get(S._strip_kg(n)) or (None, []))[1]
+                laju = SH.laju_saat_ada_barang(seri)
+                idx_akhir = SH.bulan_terakhir_laku(seri)
+                if stok <= 0 and laju > 0 and idx_akhir is not None:
+                    laju_buffer = laju * (1 + buffer_pct / 100)
+                    b_akhir = bulan_6[idx_akhir] if idx_akhir < len(bulan_6) else ""
+                    habis_laku.append({
+                        "Nama": nama_ol,
+                        "Stok Olshopin": stok,
+                        "Terakhir laku": f"{BULAN_SINGKAT[int(b_akhir[5:7])]} {b_akhir[:4]}" if b_akhir else "-",
+                        "Laku per hari (saat ada barang)": round(laju, 2),
+                        "Rekomendasi Order": bulat(laju_buffer * hari_target),
+                        "Harga": harga_jual,
+                        "Omzet hilang per hari": round(laju * (harga_jual or 0)),
+                    })
+                else:
+                    tanpa_histori.append(item)
 
             bulan_dipakai_teks = [b for b in bulan_ada if b not in bulan_dikecualikan][:n_bulan]
             st.caption(
@@ -453,6 +484,30 @@ else:
                     )
             else:
                 st.success("Tidak ada produk yang diproyeksikan habis dalam rentang ini.")
+
+            habis_laku.sort(key=lambda b: -b["Omzet hilang per hari"])
+            st.subheader(f"⚪ Stok 0 tapi pernah laku ({len(habis_laku)} produk)")
+            if habis_laku:
+                hilang = sum(b["Omzet hilang per hari"] for b in habis_laku)
+                hilang_rp = f"Rp{hilang:,.0f}".replace(",", ".")
+                st.caption(
+                    "Stoknya 0 di Olshopin, jadi penjualan bulan-bulan terakhirnya ikut nol dan "
+                    "daftar **Segera order** di atas menganggapnya tidak laku. Angka laku per hari "
+                    f"diambil dari bulan-bulan saat barangnya masih terjual ({BULAN_LIHAT_HABIS} bulan "
+                    f"terakhir); **Rekomendasi Order** = cukup untuk {hari_target} hari + buffer. "
+                    "Cek dulu satu per satu: **habis**, atau memang **sengaja tidak dijual lagi**? "
+                    f"Kalau semuanya habis, omzet yang lewat ±{hilang_rp} per hari."
+                )
+                st.dataframe(
+                    pd.DataFrame(habis_laku).style.format(
+                        {"Harga": lambda x: f"Rp{x:,.0f}".replace(",", "."),
+                         "Omzet hilang per hari": lambda x: f"Rp{x:,.0f}".replace(",", "."),
+                         "Laku per hari (saat ada barang)": lambda x: f"{x:.2f}".replace(".", ",")}
+                    ).format(_fmt_angka, subset=["Stok Olshopin", "Rekomendasi Order"]),
+                    use_container_width=True, hide_index=True,
+                )
+            else:
+                st.caption("Tidak ada produk berstok 0 yang masih laku dalam 6 bulan terakhir.")
 
             aman = sorted((b for b in baris if b["Proyeksi Habis (hari)"] > hari_target),
                           key=lambda b: b["Proyeksi Habis (hari)"])
