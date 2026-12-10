@@ -162,6 +162,7 @@ Monthly stock count of packaged goods, done **during working hours with the stor
     - Lists are paged 25 at a time (`PER_HALAMAN`).
     - Rak fields are `st.number_input`, which opens the number keyboard. Gudang stays `st.text_input`, because `2x24+6` needs `x` and `+`.
     - Lokasi is a segmented control with icons. A colored banner shows the current location (gudang yellow, rak blue), because counting into the wrong location is the costliest mistake.
+    - Touch targets are at least 48 px (Material) / 44 pt (Apple HIG), measured at 390 px. Field text is 18 px and labels are 16 px bold, because iPhone zooms on inputs under 16 px. The English "Press Enter to submit form" hint is hidden.
     - A save shows a toast.
     - Long rules sit in a "Cara menghitung" expander.
     - `CSS_HP` (st.markdown style) keeps Simpan sticky at the bottom of the screen and hides the number +/− steppers. It relies on `:has()` and Streamlit's `stElementContainer`/`stFormSubmitButton` test ids, so re-check it after a Streamlit upgrade.

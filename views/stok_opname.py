@@ -66,6 +66,16 @@ CSS_HP = """<style>
   min-height: 52px; font-size: 18px; box-shadow: 0 6px 18px rgba(0,0,0,.28); }
 [data-testid="stForm"] [data-testid="stNumberInputStepUp"],
 [data-testid="stForm"] [data-testid="stNumberInputStepDown"] { display: none; }
+/* area sentuh minimal 48 px (Material) / 44 pt (Apple HIG), diukur 2026-12-10 */
+[data-testid="stButtonGroup"] button { min-height: 48px; font-size: 16px; }
+[data-testid="stSelectbox"] [data-baseweb="select"] > div { min-height: 48px; align-items: center; }
+[data-testid="stCheckbox"] label { min-height: 48px; align-items: center; }
+[data-testid="stForm"] [data-baseweb="input"] { min-height: 48px; }
+[data-testid="stForm"] input { font-size: 18px; }
+/* nama barang terbaca jelas di toko; huruf isian >= 16 px supaya iPhone tidak zoom */
+[data-testid="stForm"] [data-testid="stWidgetLabel"] p { font-size: 16px; font-weight: 600; }
+/* "Press Enter to submit form" (bahasa Inggris) tidak membantu karyawan */
+[data-testid="InputInstructions"] { display: none; }
 </style>"""
 LABEL_LOKASI = {SO.LOKASI_GUDANG: "Lantai 2 · gudang", SO.LOKASI_RAK: "Lantai 1 · rak"}
 
