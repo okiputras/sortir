@@ -93,6 +93,9 @@ def main():
 
                 page.fill("form[action*='/account/edit_barang/'] [name=harga_beli]", str(p["beli"]))
                 page.fill("form[action*='/account/edit_barang/'] [name=harga_jual]", str(p["jual"]))
+                # widget chat qontak (sejak Des 2026) menempel di pojok kanan
+                # bawah dan menutupi tombol Simpan -- klik jadi timeout
+                page.add_style_tag(content="#qontak-webchat-widget{display:none!important}")
                 page.click(f"#submit_update{info['id']}", timeout=25_000)
                 # modal peringatan punya tombol lanjutnya sendiri
                 for tombol in ("#submit_harga", "#force_submit_code"):
