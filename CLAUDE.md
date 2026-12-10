@@ -167,6 +167,7 @@ Monthly stock count of packaged goods, done **during working hours with the stor
     - Long rules sit in a "Cara menghitung" expander.
     - `CSS_HP` (st.markdown style) keeps Simpan sticky at the bottom of the screen and hides the number +/− steppers. It relies on `:has()` and Streamlit's `stElementContainer`/`stFormSubmitButton` test ids, so re-check it after a Streamlit upgrade.
 - **Proses malam** (owner login): the owner uploads two files downloaded after closing, the KP Export Barang and that day's Laporan (TransaksiBarang).
+  - The owner picks Tanggal hitung from the dates that have counts (`tanggal_hitung`), each labeled with its product count and whether it was processed. Other unprocessed dates get a warning. A box above the uploaders names the Laporan dates to download (`rentang_laporan`): from the count date to the day of the Export Barang, which counts as today until one is uploaded. The uploader labels stay fixed, because a changed label could drop a file already chosen.
   - The formula: `seharusnya = gudang + rak − sold between the rak count time and the Export Barang time`. The export time is read from its filename. Selisih = seharusnya − KP stock.
   - Status rules:
     - On a first count, any selisih becomes **Hitung ulang**. Those products show up in staff's list the next day.

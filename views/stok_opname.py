@@ -11,8 +11,10 @@ Alur:
 2. Hitung barang (petugas, tanpa login): per kategori, gudang lantai 2 dulu,
    lalu langsung rak lantai 1. Tiap Simpan mencatat jamnya. Stok sistem tidak
    ditampilkan (hitung buta).
-3. Proses malam (owner): unggah Export Barang yang diunduh setelah tutup dan
-   laporan transaksi hari itu. Penjualan sesudah jam hitung dikoreksi, lalu
+3. Proses malam (owner): pilih tanggal hitung dari daftar hari yang ada
+   hitungannya (stok_opname.tanggal_hitung), lalu unggah Export Barang yang
+   diunduh setelah tutup dan laporan transaksi dari tanggal hitung sampai hari
+   Export Barang diunduh (petunjuknya tampil di atas kolom unggah). Penjualan sesudah jam hitung dikoreksi, lalu
    dibandingkan dengan stok Kasir Pintar. Yang selisih -> dihitung ulang
    besok (muncul di Hitung barang). Yang tetap selisih -> file .xls untuk
    Database > Stok Opname > Import Excel di Kasir Pintar, diunggah malam itu
@@ -27,7 +29,7 @@ lewat radio, bukan st.tabs: tabel di tab tersembunyi bisa tergambar 52 px.
 import os
 import uuid
 from collections import Counter
-from datetime import datetime, time
+from datetime import date, datetime, time
 from zoneinfo import ZoneInfo
 
 import pandas as pd
@@ -82,6 +84,23 @@ LABEL_LOKASI = {SO.LOKASI_GUDANG: "Lantai 2 · gudang", SO.LOKASI_RAK: "Lantai 1
 
 def rupiah(value) -> str:
     return f"Rp {float(value or 0):,.0f}".replace(",", ".")
+
+
+HARI = ["Sen", "Sel", "Rab", "Kam", "Jum", "Sab", "Min"]
+
+
+def label_tanggal(d: dict) -> str:
+    """'Kam 11/12 · 120 barang · belum diproses' dari SO.tanggal_hitung."""
+    t = date.fromisoformat(d["Tanggal"])
+    proses = str(d["Diproses"] or "")
+    if d["Hitungan baru"]:
+        status = "ada hitungan baru sesudah diproses"
+    elif proses:
+        jam = proses[11:16].replace(":", ".")
+        status = f"diproses {jam}" if proses[:10] == d["Tanggal"] else f"diproses {proses[8:10]}/{proses[5:7]} {jam}"
+    else:
+        status = "belum diproses"
+    return f"{HARI[t.weekday()]} {t:%d/%m} · {d['Barang']} barang · {status}"
 
 
 # Hasil baca file disimpan sebentar saja: owner memproses sekali semalam, dan
@@ -341,21 +360,55 @@ else:
         cabang_o = ingat_pilihan.selectbox(
             "Cabang", cabang_list, key="so_p_cabang", index=None, placeholder="Pilih cabang"
         )
-    with c2:
-        tanggal = ingat_pilihan.date_input("Tanggal hitung", key="so_p_tanggal", nilai_awal=sekarang.date())
     if not cabang_o:
         st.info("Pilih **cabang** dulu.")
         st.stop()
-    tgl = tanggal.isoformat()
+    # Tanggal dipilih dari hari yang memang ada hitungannya, supaya owner tidak
+    # perlu mengingat kapan petugas menghitung (bisa beberapa hari berbeda).
+    # Key per cabang: pilihan cabang lain belum tentu ada di daftar ini.
+    tgl_hitung = {d["Tanggal"]: d for d in SO.tanggal_hitung(data["entri"], data["hasil"], cabang_o)}
+    with c2:
+        if tgl_hitung:
+            tgl = ingat_pilihan.selectbox(
+                "Tanggal hitung", list(tgl_hitung), key=f"so_p_tgl_{cabang_o}",
+                format_func=lambda t: label_tanggal(tgl_hitung[t]),
+            )
+        else:
+            tgl = hari_ini
+            st.caption("Tanggal hitung: belum ada hitungan dua bulan terakhir.")
+    tanggal = date.fromisoformat(tgl)
+    tertunda = [d for d in tgl_hitung.values()
+                if d["Tanggal"] != tgl and d["Barang"] and (not d["Diproses"] or d["Hitungan baru"])]
+    if tertunda:
+        st.warning(
+            "Hitungan yang belum diproses: "
+            + ", ".join(f"**{label_tanggal(d).split(' · ')[0]}** ({d['Barang']} barang)" for d in tertunda)
+            + ". Pilih tanggalnya di **Tanggal hitung**, proses satu per satu."
+        )
 
-    st.markdown("**File dari Kasir Pintar** (unduh setelah toko tutup)")
+    petunjuk = st.container()
     f_barang = st.file_uploader(
         "Export Barang, DATA_BARANG_….xls (Database › Barang atau Jasa › Export/Import Edit Produk › Export Barang)",
         type=["xls"], key="so_up_barang",
     )
     f_trx = st.file_uploader(
-        "Laporan transaksi tanggal hitung, Laporan_….xls (berisi sheet TransaksiBarang)",
+        "Laporan transaksi, Laporan_….xls (berisi sheet TransaksiBarang); boleh lebih dari satu file",
         type=["xls"], accept_multiple_files=True, key="so_up_trx",
+    )
+    # Diisi sesudah uploader dibuat: ujung rentang ikut jam Export Barang yang
+    # sudah diunggah. Label uploader sendiri sengaja tetap, supaya file yang
+    # sudah dipilih tidak hilang waktu teksnya berubah.
+    jam_export = SO.waktu_export(f_barang.name) if f_barang else None
+    dari, sampai = SO.rentang_laporan(tanggal, jam_export, sekarang.date())
+    rentang = f"{dari:%d/%m}" if dari == sampai else f"{dari:%d/%m} sampai {sampai:%d/%m}"
+    petunjuk.info(
+        "**Unduh dari Kasir Pintar setelah toko tutup:**\n\n"
+        + (f"1. Export Barang: sudah diunggah, diunduh {jam_export:%d/%m %H.%M}.\n"
+           if jam_export else "1. **Export Barang** malam ini.\n")
+        + f"2. **Laporan transaksi tanggal {rentang}**"
+        + (". Penjualan dari hari hitung sampai hari Export Barang diunduh harus ada semua: "
+           "satu file berisi rentang itu, atau satu file per hari." if dari != sampai else "."),
+        icon=":material/download:",
     )
     for f, diharapkan in [(f_barang, SO.FILE_EXPORT_BARANG)] + [(f, SO.FILE_LAPORAN) for f in f_trx or []]:
         if not f:

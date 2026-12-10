@@ -302,6 +302,43 @@ def tanggal_tanpa_transaksi(tanggal_ada, dari, sampai) -> list:
     return hasil
 
 
+def tanggal_hitung(entri: list, hasil_rows: list, cabang: str) -> list:
+    """Tanggal yang ada hitungannya di satu cabang, terbaru dulu, supaya owner
+    tidak perlu mengingat sendiri hari-hari petugas menghitung.
+
+    Per tanggal: jumlah barang yang raknya dihitung (sama dengan
+    hitungan_per_produk), jam simpan terakhir, jam terakhir hasilnya diproses
+    (None = belum), dan apakah ada hitungan yang disimpan sesudah diproses.
+    Timestamp dibandingkan sebagai teks: halaman menulisnya %Y-%m-%d %H:%M:%S
+    dengan RAW, jadi jamnya selalu dua digit."""
+    per_tgl: dict = {}
+    for e in entri:
+        tgl = str(e.get("Tanggal") or "")
+        if e.get("Cabang") != cabang or not tgl:
+            continue
+        d = per_tgl.setdefault(tgl, {"rak": set(), "jam": "", "diproses": None})
+        if e.get("Lokasi") == LOKASI_RAK:
+            d["rak"].add(str(e.get("Kode")))
+        d["jam"] = max(d["jam"], str(e.get("Timestamp") or ""))
+    for r in hasil_rows:
+        d = per_tgl.get(str(r.get("Tanggal Hitung") or ""))
+        if r.get("Cabang") == cabang and d is not None:
+            d["diproses"] = max(d["diproses"] or "", str(r.get("Timestamp") or ""))
+    return [
+        {"Tanggal": tgl, "Barang": len(d["rak"]), "Jam hitung": d["jam"], "Diproses": d["diproses"],
+         "Hitungan baru": bool(d["diproses"]) and d["jam"] > d["diproses"]}
+        for tgl, d in sorted(per_tgl.items(), reverse=True)
+    ]
+
+
+def rentang_laporan(tanggal, jam_export: Optional[datetime], hari_ini):
+    """(dari, sampai): tanggal laporan transaksi yang harus diunggah, yaitu
+    dari tanggal hitung sampai hari Export Barang diunduh. Sebelum Export
+    Barang diunggah, dianggap diunduh hari ini (diproses malam ini)."""
+    sampai = jam_export.date() if jam_export else hari_ini
+    return tanggal, max(tanggal, sampai)
+
+
 def _bulat(x: float):
     return int(x) if float(x).is_integer() else round(x, 2)
 

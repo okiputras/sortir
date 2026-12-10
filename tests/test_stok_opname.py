@@ -178,6 +178,45 @@ def test_proses_ulang_tanggal_sama_menggantikan_dan_daftar_hitung_ulang():
     assert set(SO.perlu_hitung_ulang(rows, e, "SULFAT", "2026-12-28")) == {"b", "c"}
 
 
+def test_tanggal_hitung_untuk_dipilih_owner():
+    e = [
+        # 24/12: marinasi saja, belum diproses
+        entri("a", SO.LOKASI_GUDANG, 12, "13:00", tanggal="2026-12-24"),
+        entri("a", SO.LOKASI_RAK, 5, "13:10", tanggal="2026-12-24"),
+        entri("b", SO.LOKASI_RAK, 3, "13:15", tanggal="2026-12-24"),
+        entri("b", SO.LOKASI_RAK, 4, "13:20", tanggal="2026-12-24"),   # hitung ulang = barang yang sama
+        # 27/12: diproses 21.00, lalu ada yang menghitung lagi 21.30
+        entri("c", SO.LOKASI_RAK, 2, "10:00", tanggal="2026-12-27"),
+        entri("d", SO.LOKASI_RAK, 1, "21:30", tanggal="2026-12-27"),
+        # 28/12: diproses sesudah hitungan terakhir; 26/12: gudang saja
+        entri("e", SO.LOKASI_RAK, 7, "14:00", tanggal="2026-12-28"),
+        entri("f", SO.LOKASI_GUDANG, 9, "15:00", tanggal="2026-12-26"),
+        entri("g", SO.LOKASI_RAK, 1, "09:00", tanggal="2026-12-28", cabang="PIRANHA"),
+    ]
+    rows = [hasil("c", SO.STATUS_COCOK, "2026-12-27", "s1", "2026-12-27 21:00:00"),
+            hasil("e", SO.STATUS_COCOK, "2026-12-28", "s2", "2026-12-28 20:45:00"),
+            hasil("g", SO.STATUS_COCOK, "2026-12-24", "s3", "2026-12-24 20:00:00") | {"Cabang": "PIRANHA"}]
+    t = SO.tanggal_hitung(e, rows, "SULFAT")
+    assert [x["Tanggal"] for x in t] == ["2026-12-28", "2026-12-27", "2026-12-26", "2026-12-24"]
+    per = {x["Tanggal"]: x for x in t}
+    assert per["2026-12-24"]["Barang"] == 2 and per["2026-12-24"]["Diproses"] is None
+    assert per["2026-12-27"]["Diproses"] == "2026-12-27 21:00:00" and per["2026-12-27"]["Hitungan baru"]
+    assert per["2026-12-28"]["Barang"] == 1 and not per["2026-12-28"]["Hitungan baru"]
+    assert per["2026-12-26"]["Barang"] == 0
+    assert SO.tanggal_hitung(e, rows, "PIRANHA")[0]["Barang"] == 1
+
+
+def test_rentang_laporan_dari_tanggal_hitung_sampai_export():
+    from datetime import date
+
+    # belum ada Export Barang: dianggap diproses hari ini
+    assert SO.rentang_laporan(date(2026, 12, 8), None, date(2026, 12, 11)) == (date(2026, 12, 8), date(2026, 12, 11))
+    assert SO.rentang_laporan(date(2026, 12, 11), None, date(2026, 12, 11)) == (date(2026, 12, 11),) * 2
+    # Export Barang yang sudah diunggah menentukan ujungnya
+    assert SO.rentang_laporan(date(2026, 12, 8), w("20:30", "2026-12-10"), date(2026, 12, 11)) == \
+        (date(2026, 12, 8), date(2026, 12, 10))
+
+
 def test_file_kasir_pintar_format_dan_kode_teks():
     import xlrd
 
