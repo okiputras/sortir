@@ -15,6 +15,10 @@ pembayarannya (konsinyasi.untuk_laporan). Baris itu tidak bisa diubah di
 tabel pengeluaran; kasir tidak perlu mengetiknya lagi.
 """
 
+# Anotasi seperti `str | None` butuh Python 3.10+; baris ini membuatnya tidak
+# dievaluasi, jadi halaman juga jalan di Python 3.9 laptop (Railway ≥3.11).
+from __future__ import annotations
+
 import re
 import uuid
 from datetime import datetime
