@@ -52,8 +52,21 @@ RUPIAH = st.column_config.NumberColumn(format="localized")
 ULANG = "⟳ Hitung ulang"
 SEMUA = "Semua kategori"
 # Daftar panjang dipecah per halaman: ±800–1.100 kotak isian sekaligus terlalu
-# berat di HP, dan setiap klik menggambar ulang semuanya.
-PER_HALAMAN = 100
+# berat di HP. 25 per halaman supaya tombol Simpan dekat dan isian yang belum
+# disimpan sedikit kalau HP terkunci atau halaman tertutup.
+PER_HALAMAN = 25
+IKON_LOKASI = {SO.LOKASI_GUDANG: ":material/inventory_2:", SO.LOKASI_RAK: ":material/shelves:"}
+# Tampilan HP (dipakai mayoritas karyawan): tombol Simpan menempel di bawah layar
+# selama daftar digulir, dan tombol +/− angka disembunyikan supaya kotaknya lebar.
+CSS_HP = """<style>
+[data-testid="stForm"] [data-testid="stElementContainer"]:has([data-testid="stFormSubmitButton"]),
+[data-testid="stForm"] .element-container:has([data-testid="stFormSubmitButton"]) {
+  position: sticky; bottom: 12px; z-index: 10; }
+[data-testid="stForm"] [data-testid="stFormSubmitButton"] button {
+  min-height: 52px; font-size: 18px; box-shadow: 0 6px 18px rgba(0,0,0,.28); }
+[data-testid="stForm"] [data-testid="stNumberInputStepUp"],
+[data-testid="stForm"] [data-testid="stNumberInputStepDown"] { display: none; }
+</style>"""
 LABEL_LOKASI = {SO.LOKASI_GUDANG: "Lantai 2 · gudang", SO.LOKASI_RAK: "Lantai 1 · rak"}
 
 
@@ -105,13 +118,20 @@ bagian = st.radio(
 
 # ================================================================ Hitung barang
 if bagian == "Hitung barang":
-    st.caption(
-        "Hitung di **jam kerja**, toko tetap buka. Per kategori: **gudang lantai 2 dulu, lalu langsung rak "
-        "lantai 1**. Selama itu jangan turunkan barang kategori tersebut dari gudang. Penjualan sesudah "
-        "dihitung dikoreksi otomatis dari Kasir Pintar, jadi tidak perlu mengedit stok di Kasir Pintar."
-    )
+    st.markdown(CSS_HP, unsafe_allow_html=True)
     if st.session_state.get("so_pesan"):
-        st.success(st.session_state.pop("so_pesan"))
+        # toast: terlihat di mana pun posisi layar (sesudah Simpan karyawan ada di bawah daftar)
+        st.toast(st.session_state.pop("so_pesan"), icon=":material/check_circle:")
+    with st.expander("Cara menghitung", icon=":material/help:"):
+        st.markdown(
+            "- Hitung di **jam kerja**, toko tetap buka. Tidak perlu mengedit stok di Kasir Pintar.\n"
+            "- Per kategori: **gudang lantai 2 dulu, lalu langsung rak lantai 1**. Selama itu jangan "
+            "turunkan barang kategori itu dari gudang, supaya tidak terhitung dua kali.\n"
+            "- **Gudang:** isi hanya barang yang ada. Dus ditulis **2x24+6** (2 dus isi 24, tambah 6 biji).\n"
+            "- **Rak:** isi semua barang. Rak kosong tulis **0**; yang dikosongkan berarti belum dihitung.\n"
+            "- **Simpan tiap selesai satu halaman.** Salah hitung? Hitung lagi lalu simpan; angka terakhir "
+            "yang dipakai."
+        )
 
     c1, c2 = st.columns(2)
     with c1:
@@ -149,9 +169,10 @@ if bagian == "Hitung barang":
             f"Pilih kategori **{ULANG}**."
         )
 
-    lokasi = st.radio(
-        "Sedang menghitung di", [SO.LOKASI_GUDANG, SO.LOKASI_RAK], index=None, horizontal=True,
-        format_func=LABEL_LOKASI.get, key="so_lokasi",
+    # tombol besar berikon: salah lokasi (angka rak tercatat sebagai gudang) adalah salah paling mahal
+    lokasi = st.segmented_control(
+        "Sedang menghitung di", [SO.LOKASI_GUDANG, SO.LOKASI_RAK], selection_mode="single",
+        format_func=lambda l: f"{IKON_LOKASI[l]} {LABEL_LOKASI[l]}", key="so_lokasi", width="stretch",
     )
 
     per_kat = Counter(b.get("Kategori") or "lainnya" for b in barang)
@@ -196,25 +217,19 @@ if bagian == "Hitung barang":
     elif not tampil:
         st.caption("Tidak ada barang yang cocok.")
     else:
-        sembunyi = st.toggle("Sembunyikan yang sudah dihitung hari ini di lokasi ini", value=True, key="so_sembunyi")
         belum = [b for b in tampil if b["Kode"] not in sudah[lokasi]]
+        # pita berwarna beda per lokasi: sekali lihat tahu sedang mengisi yang mana
+        if lokasi == SO.LOKASI_GUDANG:
+            st.warning("**Mengisi GUDANG · lantai 2.** Isi hanya barang yang ada. Dus: **2x24+6**.",
+                       icon=":material/inventory_2:")
+            st.caption(f"{len(tampil) - len(belum)} barang di sini sudah diisi di gudang hari ini.")
+        else:
+            st.info("**Mengisi RAK · lantai 1.** Isi semua barang; rak kosong tulis **0**.", icon=":material/shelves:")
+            selesai = len(tampil) - len(belum)
+            st.progress(selesai / len(tampil), text=f"{selesai} dari {len(tampil)} barang sudah dihitung di rak")
+        sembunyi = st.toggle("Sembunyikan yang sudah dihitung", value=True, key="so_sembunyi")
         if sembunyi:
             tampil = belum
-        if lokasi == SO.LOKASI_GUDANG:
-            st.caption(
-                "Isi **hanya barang yang ada di gudang**; yang tidak diisi dianggap 0 di gudang. "
-                "Dus: tulis **2x24+6** (2 dus isi 24 ditambah 6 biji)."
-            )
-        else:
-            st.caption(
-                "Isi **semua** barang di rak. Rak kosong tulis **0**; yang dikosongkan berarti belum dihitung."
-            )
-        if kategori == SEMUA and not cari:
-            st.caption(
-                "Semua kategori sekaligus: selama gudang sudah dihitung tapi raknya belum, **jangan turunkan "
-                "barang itu dari gudang**, supaya tidak terhitung dua kali."
-            )
-        st.caption("Simpan dulu sebelum pindah kategori, lokasi, atau halaman, supaya isian tidak hilang.")
         if len(tampil) > PER_HALAMAN:
             awal = st.selectbox(
                 "Halaman", range(0, len(tampil), PER_HALAMAN),
@@ -225,25 +240,34 @@ if bagian == "Hitung barang":
         if not tampil:
             st.success("Semua barang di sini sudah dihitung hari ini.")
         else:
+            def label(b):
+                # di daftar campuran, kategori ikut ditulis supaya nama mirip mudah dibedakan
+                return f"{b['Nama']} · {b.get('Kategori') or 'lainnya'}" if kategori == SEMUA or cari else b["Nama"]
+
             with st.form(f"so_form_{versi}"):
-                isian = {
-                    b["Kode"]: st.text_input(
-                        # di daftar campuran, kategori ikut ditulis supaya nama mirip mudah dibedakan
-                        f"{b['Nama']} · {b.get('Kategori') or 'lainnya'}" if kategori == SEMUA or cari else b["Nama"],
-                        key=f"so_isi_{versi}_{lokasi}_{b['Kode']}", placeholder="jumlah",
-                    )
-                    for b in tampil
-                }
+                if lokasi == SO.LOKASI_RAK:
+                    # angka biasa: number_input membuka keyboard angka di HP
+                    isian = {b["Kode"]: st.number_input(
+                        label(b), min_value=0, step=1, value=None, format="%d", placeholder="jumlah",
+                        key=f"so_isi_{versi}_{lokasi}_{b['Kode']}",
+                    ) for b in tampil}
+                else:
+                    # gudang butuh x dan + (2x24+6), jadi tetap kotak teks
+                    isian = {b["Kode"]: st.text_input(
+                        label(b), key=f"so_isi_{versi}_{lokasi}_{b['Kode']}", placeholder="jumlah, mis. 2x24+6",
+                    ) for b in tampil}
                 kirim = st.form_submit_button(
-                    f"Simpan ({LABEL_LOKASI[lokasi].lower()})", type="primary", width="stretch"
+                    f"Simpan isian {LABEL_LOKASI[lokasi].lower()}", type="primary", width="stretch",
+                    icon=":material/save:",
                 )
             if kirim:
                 baris, salah = [], []
                 waktu = datetime.now(JAKARTA).strftime("%Y-%m-%d %H:%M:%S")
                 sid = str(uuid.uuid4())
                 for b in tampil:
+                    nilai = isian[b["Kode"]]
                     try:
-                        n = SO.angka_hitung(isian[b["Kode"]])
+                        n = int(nilai) if isinstance(nilai, (int, float)) else SO.angka_hitung(nilai)
                     except ValueError:
                         salah.append(b["Nama"])
                         continue
@@ -251,7 +275,7 @@ if bagian == "Hitung barang":
                         baris.append({
                             "Session ID": sid, "Tanggal": hari_ini, "Cabang": cabang, "Petugas": nama,
                             "Lokasi": lokasi, "Kode": b["Kode"], "Nama": b["Nama"], "Jumlah": n,
-                            "Ditulis": str(isian[b["Kode"]]).strip(), "Timestamp": waktu,
+                            "Ditulis": str(n if isinstance(nilai, (int, float)) else nilai).strip(), "Timestamp": waktu,
                         })
                 if salah:
                     st.error("Jumlah tidak terbaca untuk: " + ", ".join(salah) + ". Tulis angka, atau dus seperti 2x24+6.")
@@ -261,8 +285,8 @@ if bagian == "Hitung barang":
                     with st.spinner("Menyimpan..."):
                         append_stok_opname(baris)
                     st.session_state.so_pesan = (
-                        f"{len(baris)} barang ({LABEL_LOKASI[lokasi].lower()}) tersimpan jam {waktu[11:16]} "
-                        f"atas nama {nama}."
+                        f"{len(baris)} barang ({LABEL_LOKASI[lokasi].lower()}) tersimpan jam "
+                        f"{waktu[11:16].replace(':', '.')}, atas nama {nama}."
                     )
                     st.session_state.so_versi += 1
                     st.rerun()

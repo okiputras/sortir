@@ -157,7 +157,14 @@ Monthly stock count of packaged goods, done **during working hours with the stor
   - The screen never shows system stock (blind count). A gudang field left empty counts as 0; a rak field left empty means not counted yet.
   - `2x24+6` means 2 cartons of 24 plus 6 (`angka_hitung`). Counting again replaces the earlier number, because the latest entry per product and location wins.
   - The date is always today, not a picker: the time of the count drives the sales correction.
-  - The category picker defaults to "Semua kategori" (all products, owner's request 2026-12-10). Long lists are paged 100 at a time (`PER_HALAMAN`), because 800+ inputs in one form are too heavy on a phone. Progress (`rak n/N`) counts rak entries only; gudang has no target.
+  - The category picker defaults to "Semua kategori" (all products, owner's request 2026-12-10). Progress (`rak n/N`) counts rak entries only; gudang has no target.
+  - Most staff count on a phone (2026-12-10). So:
+    - Lists are paged 25 at a time (`PER_HALAMAN`).
+    - Rak fields are `st.number_input`, which opens the number keyboard. Gudang stays `st.text_input`, because `2x24+6` needs `x` and `+`.
+    - Lokasi is a segmented control with icons. A colored banner shows the current location (gudang yellow, rak blue), because counting into the wrong location is the costliest mistake.
+    - A save shows a toast.
+    - Long rules sit in a "Cara menghitung" expander.
+    - `CSS_HP` (st.markdown style) keeps Simpan sticky at the bottom of the screen and hides the number +/− steppers. It relies on `:has()` and Streamlit's `stElementContainer`/`stFormSubmitButton` test ids, so re-check it after a Streamlit upgrade.
 - **Proses malam** (owner login): the owner uploads two files downloaded after closing, the KP Export Barang and that day's Laporan (TransaksiBarang).
   - The formula: `seharusnya = gudang + rak − sold between the rak count time and the Export Barang time`. The export time is read from its filename. Selisih = seharusnya − KP stock.
   - Status rules:
