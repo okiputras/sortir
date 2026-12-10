@@ -120,6 +120,22 @@ PERMINTAAN_SAYUR_HEADER = [
     "Sisa", "Kebutuhan", "Minta", "Timestamp",
 ]
 
+# Stok opname (views/stok_opname.py). Hitungan petugas dan hasil proses malam
+# dipisah per bulan seperti Sortir (±2–4 ribu baris per bulan); daftar barang
+# satu tab kecil yang ditulis ulang tiap owner mengunggah Export Barang. Semua
+# ditulis RAW dan dibaca tanpa numericise: kode "0000000000012" harus tetap teks.
+STOK_OPNAME_HEADER = [
+    "Session ID", "Tanggal", "Cabang", "Petugas", "Lokasi", "Kode", "Nama",
+    "Jumlah", "Ditulis", "Timestamp",
+]
+STOK_OPNAME_HASIL_HEADER = [
+    "Session ID", "Tanggal Hitung", "Cabang", "Kode", "Nama", "Gudang", "Rak",
+    "Total", "Jam Hitung", "Terjual Sesudah", "Seharusnya", "Stok KP", "Selisih",
+    "Harga Beli", "Selisih Rp", "Status", "Timestamp",
+]
+STOK_OPNAME_BARANG_SHEET = "Stok Opname Barang"
+STOK_OPNAME_BARANG_HEADER = ["Cabang", "Kode", "Nama", "Kategori", "Letak Rak", "Diperbarui"]
+
 
 def _secrets_available() -> bool:
     # Mengakses st.secrets tanpa file secrets.toml sama sekali akan raise
@@ -742,3 +758,91 @@ def append_permintaan_sayur(rows: list[dict]) -> None:
         value_input_option="RAW",
     )
     load_permintaan_sayur.clear()
+
+
+def _records_teks(titles) -> list[dict]:
+    """Seperti _to_records tapi tanpa numericise: semua sel tetap teks."""
+    out = []
+    for raw in _batch_get_values(titles):
+        if raw:
+            values = fill_gaps(raw)
+            out += to_records(values[0], values[1:])
+    return out
+
+
+def _bulan_terakhir(base_name: str, n: int = 2) -> list[str]:
+    """Judul n tab bulanan terakhir. Stok opname hanya butuh bulan berjalan dan
+    sebelumnya (hitung ulang menengok paling lama 7 hari), jadi tab lama tidak
+    ikut dibaca."""
+    return [ws.title for ws in _data_sheets(base_name)[-n:]]
+
+
+@st.cache_data(ttl=30, show_spinner=False)
+def load_stok_opname() -> list[dict]:
+    return [r for r in _records_teks(_bulan_terakhir("Stok Opname")) if r.get("Session ID")]
+
+
+@st.cache_data(ttl=60, show_spinner=False)
+def load_stok_opname_hasil() -> list[dict]:
+    return [r for r in _records_teks(_bulan_terakhir("Stok Opname Hasil")) if r.get("Session ID")]
+
+
+@st.cache_data(ttl=600, show_spinner=False)
+def load_stok_opname_barang() -> list[dict]:
+    if _find_sheet(STOK_OPNAME_BARANG_SHEET) is None:
+        return []
+    return [r for r in _records_teks([STOK_OPNAME_BARANG_SHEET]) if r.get("Kode")]
+
+
+def load_all_stok_opname() -> dict:
+    """Data untuk halaman Stok Opname: Cabang/Karyawan/daftar barang/hitungan/hasil."""
+    return _parallel_load(
+        {
+            "cabang": load_cabang,
+            "karyawan": load_karyawan,
+            "barang": load_stok_opname_barang,
+            "entri": load_stok_opname,
+            "hasil": load_stok_opname_hasil,
+        }
+    )
+
+
+def _append_rows_teks(base_name: str, header: list[str], rows: list[dict]) -> None:
+    ws = _ensure_monthly_sheet(base_name, header, datetime.now(JAKARTA))
+    ws.append_rows([[r.get(c, "") for c in header] for r in rows], value_input_option="RAW")
+
+
+def append_stok_opname(rows: list[dict]) -> None:
+    _append_rows_teks("Stok Opname", STOK_OPNAME_HEADER, rows)
+    load_stok_opname.clear()
+
+
+def append_stok_opname_hasil(rows: list[dict]) -> None:
+    _append_rows_teks("Stok Opname Hasil", STOK_OPNAME_HASIL_HEADER, rows)
+    load_stok_opname_hasil.clear()
+
+
+def simpan_stok_opname_barang(cabang: str, rows: list[dict]) -> None:
+    """Ganti daftar barang satu cabang; baris cabang lain tetap. Ditulis dari
+    A1, lalu sisa baris lama di bawahnya dikosongkan. Sengaja tanpa clear()
+    dulu: kalau koneksi putus di tengah jalan, daftarnya tidak sempat kosong
+    (lihat catatan backfill_penjualan di CLAUDE.md)."""
+    header = STOK_OPNAME_BARANG_HEADER
+    ws = _find_sheet(STOK_OPNAME_BARANG_SHEET)
+    if ws is None:
+        ws = get_spreadsheet().add_worksheet(
+            title=STOK_OPNAME_BARANG_SHEET, rows=len(rows) + 200, cols=len(header)
+        )
+        _worksheets.clear()
+        lama = []
+    else:
+        lama = _records_teks([STOK_OPNAME_BARANG_SHEET])
+    values = [header] + [[r.get(c, "") for c in header] for r in lama if r.get("Cabang") != cabang]
+    values += [[r.get(c, "") for c in header] for r in rows]
+    if len(values) > ws.row_count:
+        ws.add_rows(len(values) - ws.row_count + 200)
+    ws.update(values, "A1", value_input_option="RAW")
+    if len(lama) + 1 > len(values):
+        akhir = gspread.utils.rowcol_to_a1(len(lama) + 1, len(header))
+        ws.batch_clear([f"A{len(values) + 1}:{akhir}"])
+    load_stok_opname_barang.clear()

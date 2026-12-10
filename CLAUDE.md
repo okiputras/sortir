@@ -14,7 +14,13 @@ A Streamlit app for Airin Fresh Mart, a 2-branch grocery/vegetable store (**SULF
 - Re-sync `PenjualanBulanan` from raw Kasir Pintar exports: `python3 backfill_penjualan.py`. It always rewrites both branches; add `--dry-run` to preview. There is no per-branch option.
 - Move new Kasir Pintar exports from `~/Downloads` into `data-sulfat/` / `data-piranha/`: `python3 ambil_unduhan.py --pindah`. It then runs the backfill once. `--tanpa-backfill` skips that step, and `--salin` (copy instead of move) never runs it.
 - Deploy target is Railway (see `Procfile`); no separate build step. Railway bills RAM per minute (±$10 per GB per month), so memory is the cost. The `Procfile` sets `MALLOC_ARENA_MAX=2` and turns off Streamlit's file watcher, which production doesn't need. On Linux, `hemat_memori.lepas_memori()` (called at the top of `app.py`) runs glibc `malloc_trim` at most once a minute. In December 2026 the app used ±240 MB locally with three sessions on every page, but Railway showed ±670 MB because glibc kept freed memory.
-- Tests cover only the consignment math, the month labels of the sales history, the vegetable-request math and the Telegram sortir message. Run `python3 tests/test_konsinyasi.py`, `python3 tests/test_sales_history.py`, `python3 tests/test_permintaan_sayur.py` and `python3 tests/test_notif_telegram.py`, or `pytest tests/` if pytest is installed. None of them needs Google Sheets. No linter or type checker is configured.
+  - RAM still crept up ±100 MB/day between deploys (Railway, 7–10 Dec 2026: ±490 → ±786 MB) and stayed high overnight. So `hemat_memori` also restarts the app nightly at **21:00 WIB**, the owner's choice.
+    - If anyone used the app in the last 20 minutes, the restart waits for 20 quiet minutes, up to 02:59. Shift reports come in 19–21, and the owner processes Stok Opname at night.
+    - The restart is the process exiting with code 1 (`os._exit(1)`) for Railway to start it again.
+    - It runs only when env `RESTART_MALAM=1` is set. The Railway Restart Policy must be **Always**: the default "On Failure" caps restarts at 10.
+    - On Linux, a background thread also logs `[memori] RAM … MB` to the Railway log every 30 minutes.
+    - The schedule logic is `perlu_restart`, tested in `tests/test_hemat_memori.py`.
+- Tests cover only the consignment math, the month labels of the sales history, the vegetable-request math, the Telegram sortir message, the stock-opname math and the nightly restart schedule. Run `python3 tests/test_konsinyasi.py`, `python3 tests/test_sales_history.py`, `python3 tests/test_permintaan_sayur.py`, `python3 tests/test_notif_telegram.py`, `python3 tests/test_stok_opname.py` and `python3 tests/test_hemat_memori.py`, or `pytest tests/` if pytest is installed. None of them needs Google Sheets. No linter or type checker is configured.
 
 ## Credentials
 
@@ -76,6 +82,8 @@ Each branch has its own independent Olshopin storefront (`CABANG_TID`) — never
 ### kg vs. satuan detection
 
 A product counts as "kg" if the `tipe` column says so explicitly, otherwise if its name matches `\bkg\b` (`olshopin_sync.is_kg` / `resolve_kg`). This one rule is reused for price-sync, sortir classification, and both forecasting features below — if a new feature needs the same distinction, reuse it rather than reimplementing name-sniffing.
+
+The one deliberate exception is Stok Opname (`stok_opname.ditimbang`). `is_kg` treats "BERAS LAHAP 5KG" and "TEPUNG PAYUNG 1KG" as kg, but stock opname must count those packs one by one. There, only names with "kg an", "kiloan" or "per kg" count as weighed.
 
 ### Sales history & forecasting (`sales_history.py`)
 
@@ -141,11 +149,50 @@ At 10:00 the requesting branch (usually PIRANHA) counts what is left of bayam, k
   - There is no delete. Saving again on the same date is a correction: the latest request per branch is what the "Permintaan hari ini" section shows to the supplying branch.
 - **Form rules:** the page writes Cabang, Nama and Tanggal, so it follows the `ingat_pilihan` / `index=None` rules above.
 
+### Stok Opname (`views/stok_opname.py`, `stok_opname.py`)
+
+Monthly stock count of packaged goods, done **during working hours with the store open**. The owner ruled out overtime and counting after closing (2026-12-10), because staff start again at 05:00. Lantai 2 is the carton store (gudang) and lantai 1 the shelves (rak). The old method counted gudang, edited each product's stock, then counted rak and edited again, one by one, so sales could not move the number in between. This page replaces that. The math lives in `stok_opname.py` (pure functions, tested).
+- **Hitung barang** (staff, no login):
+  - Per category, staff count gudang first, then the rak right away. Each Simpan stores the count with its time.
+  - The screen never shows system stock (blind count). A gudang field left empty counts as 0; a rak field left empty means not counted yet.
+  - `2x24+6` means 2 cartons of 24 plus 6 (`angka_hitung`). Counting again replaces the earlier number, because the latest entry per product and location wins.
+  - The date is always today, not a picker: the time of the count drives the sales correction.
+  - The category picker defaults to "Semua kategori" (all products, owner's request 2026-12-10). Long lists are paged 100 at a time (`PER_HALAMAN`), because 800+ inputs in one form are too heavy on a phone. Progress (`rak n/N`) counts rak entries only; gudang has no target.
+- **Proses malam** (owner login): the owner uploads two files downloaded after closing, the KP Export Barang and that day's Laporan (TransaksiBarang).
+  - The formula: `seharusnya = gudang + rak − sold between the rak count time and the Export Barang time`. The export time is read from its filename. Selisih = seharusnya − KP stock.
+  - Status rules:
+    - On a first count, any selisih becomes **Hitung ulang**. Those products show up in staff's list the next day.
+    - A selisih on a recount becomes **Unggah ke Kasir Pintar**, and so does a selisih worth less than the owner's Rp threshold.
+    - A recount whose seharusnya is negative becomes **Periksa manual** and stays out of the file.
+  - Only Unggah rows go into the `.xls` for KP's Database › Stok Opname › Import Excel (`file_kasir_pintar`).
+    - The required columns are `kode_barang` and `tersedia_fisik`.
+    - KP accepts at most 1000 rows per file.
+    - The characters `, : ; '` are not allowed.
+    - The file copies KP's own "Unduh format" template, checked against both branches' templates on 2026-12-10: sheet `stok_opname`, `tipe_barang` = `default`.
+    - Kode cell types match too: codes of only digits with no leading 0 are written as numbers, everything else as text, so `0000000000012` keeps its zeros.
+    - KP's own template contains names with `,` and `'`; the file strips those characters from `nama_barang` anyway, as KP's instructions ask.
+  - The owner must import that file and press Sesuaikan Stok the same night. Its numbers are the stock at export time.
+  - Processing days later works: sales from the count time to the Export Barang time are subtracted from all uploaded reports.
+    - The page flags any day in that span without transactions (`tanggal_tanpa_transaksi`).
+    - The page also warns that goods received in between are not read: purchases are not in TransaksiBarang. Those goods show up as a false shortage, so same-night processing stays the advice.
+- **Storage:**
+  - `Stok Opname_MM_YYYY` holds the counts and `Stok Opname Hasil_MM_YYYY` holds the night results. Both are month-split, but only the last two months are read.
+  - `Stok Opname Barang` holds the staff product list per branch. It is rewritten from A1 without `clear()` when the owner saves an Export Barang.
+  - All three are written RAW and read without numericise, so kode `0000000000012` stays text.
+  - Processing the same date again supersedes the earlier run: the latest Timestamp per (cabang, tanggal) wins.
+- **Out of scope** (`KATEGORI_DILEWATI` / `alasan_dilewati`): sayuran, buah, titipan, pembungkus, lauk, roti, ikan laut, weighed goods, and KP types other than Default.
+  - Since 2026-12-10, at the owner's request, also aice, beras, biji bijian, bumbu pecel, frozen, ikan asin, kerupuk and media tanam.
+  - Those categories are 39% (SULFAT) and 49% (PIRANHA) of cost of goods sold, Sep–Nov; beras alone is 24–32%. Any stock control for them happens outside this page.
+  - The staff list is filtered again on display, so a list saved under the old rules follows the new ones without re-uploading.
+- **Filenames:** both files carry the KP account ID, 1647357 for SULFAT and 2577435 for PIRANHA (`KP_ID`). A file from the other branch is refused.
+- **Not built yet:** the A/B/C rotation (A+B every month, C/D a third each month) suggested for January onward.
+
 ### Auth
 
 Two independent session-based gates (`st.session_state`, no real user accounts):
 - `ops_authenticated` (env vars `OPS_USERNAME`/`OPS_PASSWORD`, default `oki`/`oki`) gates **Update Harga**, **Pengeluaran Operasional**, **Laporan Sortir**, **Laporan Operasional** — owner-only, financial data.
 - **Input Sortir**, **Laporan Transaksi Harian**, **Jadwal Sayur Pagi/Siang**, **Permintaan Sayur Siang** are open to all staff, no login.
+- **Stok Opname** is open to all staff for counting. Its "Proses malam" part needs owner login.
 - **Kartu Konsinyasi** is open to all staff for recording visits. Owner login is needed for its "Kelola supplier & produk" tab, because `Harga Titip` decides what suppliers get paid, and for deleting a visit older than today.
 
 ### One-off scripts (not part of the running app)
