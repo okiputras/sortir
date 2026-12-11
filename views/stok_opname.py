@@ -6,8 +6,11 @@ Alur:
 1. Owner mengunggah Export Barang Kasir Pintar (bagian Proses malam) dan
    menyimpannya sebagai daftar barang petugas. Kategori di
    stok_opname.KATEGORI_DILEWATI (barang segar, titipan, kemasan toko, dan
-   sejak 2026-12-10 juga beras, frozen, kerupuk, aice dll. atas permintaan
-   owner) serta barang kiloan tidak ikut (stok_opname.alasan_dilewati).
+   sejak 2026-12-10 juga frozen, kerupuk, aice dll. atas permintaan owner)
+   serta barang kiloan tidak ikut (stok_opname.alasan_dilewati). Beras
+   kemasan/karung dihitung lagi sejak 2026-12-11; beras kiloan tidak.
+   Daftar petugas hanya berisi barang yang dihitung saat disimpan, jadi
+   aturan yang melonggar baru berlaku setelah Export Barang disimpan ulang.
 2. Hitung barang (petugas, tanpa login): per kategori, gudang lantai 2 dulu,
    lalu langsung rak lantai 1. Tiap Simpan mencatat jamnya. Stok sistem tidak
    ditampilkan (hitung buta).
@@ -435,6 +438,12 @@ else:
     daftar = [b for b in data["barang"] if b.get("Cabang") == cabang_o and not SO.alasan_dilewati(b)]
     if daftar:
         st.caption(f"Sekarang {len(daftar)} barang, diperbarui {max(str(b.get('Diperbarui')) for b in daftar)[:16]}.")
+        if not any(str(b.get("Kategori", "")).strip().lower() == "beras" for b in daftar):
+            st.info(
+                "Beras kemasan sekarang ikut dihitung (sejak 11/12), tapi belum ada di daftar petugas. "
+                "Unggah Export Barang lalu simpan ulang daftar di bawah. Beras kiloan tetap tidak dihitung "
+                "karena ditimbang."
+            )
     else:
         st.caption("Belum ada. Unggah Export Barang lalu simpan, supaya petugas bisa mulai menghitung.")
     if barang_kp:

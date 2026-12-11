@@ -56,8 +56,12 @@ def test_alasan_dilewati():
     assert SO.alasan_dilewati({"Nama": "indomie goreng", "Kategori": "mie", "Tipe": "Default"}) is None
     assert SO.alasan_dilewati({"Nama": "TEPUNG PAYUNG 1KG", "Kategori": "tepung"}) is None
     # dikecualikan owner 2026-12-10
-    for kategori in ("aice", "Beras", "biji bijian", "bumbu pecel", "frozen", "ikan asin", "kerupuk", "media tanam"):
+    for kategori in ("aice", "biji bijian", "bumbu pecel", "frozen", "ikan asin", "kerupuk", "media tanam"):
         assert SO.alasan_dilewati({"Nama": "x", "Kategori": kategori}) == f"kategori {kategori.lower()}"
+    # beras dihitung lagi sejak 2026-12-11, kecuali kiloan yang ditimbang
+    for kemasan in ("BERAS LAHAP 5KG", "beras lahap 25kg", "beras lombok 5kg"):
+        assert SO.alasan_dilewati({"Nama": kemasan, "Kategori": "beras", "Tipe": "Default"}) is None, kemasan
+    assert SO.alasan_dilewati({"Nama": "BERAS LAHAP KG AN", "Kategori": "beras"}) == "dijual per kg"
 
 
 def test_bersih_kode():

@@ -43,11 +43,13 @@ KP_ID = {"1647357": "SULFAT", "2577435": "PIRANHA"}
 # Tidak dihitung per biji: barang segar, titipan (dihitung bersama supplier di
 # Kartu Konsinyasi), kantong/kemasan toko. Stoknya di Kasir Pintar memang
 # tidak dipakai (mis. jeruk nipis tercatat 618 juta).
-# Baris kedua: dikecualikan atas permintaan owner 2026-12-10. Nilainya besar
-# (beras 24–32% dari modal terjual Sep–Nov, semua kategori ini 39–49%), jadi
-# kalau selisih stok beras/frozen perlu dikejar, kontrolnya di luar halaman ini.
+# Baris kedua: dikecualikan atas permintaan owner 2026-12-10, jadi kalau selisih
+# stok frozen dll. perlu dikejar, kontrolnya di luar halaman ini.
+# Beras dihitung lagi sejak 2026-12-11 (permintaan owner): 16% (SULFAT) dan
+# 21% (PIRANHA) dari modal terjual Sep–Nov. Yang ikut beras kemasan/karung
+# (11% dan 17%); beras kiloan (3–4%) tetap lewat karena ditimbang.
 KATEGORI_DILEWATI = {"sayuran", "buah", "titipan", "pembungkus", "lauk", "roti", "ikan laut",
-                     "aice", "beras", "biji bijian", "bumbu pecel", "frozen", "ikan asin", "kerupuk",
+                     "aice", "biji bijian", "bumbu pecel", "frozen", "ikan asin", "kerupuk",
                      "media tanam"}
 
 # Format Import Excel Stok Opname Kasir Pintar (dari "Unduh format" di menu
