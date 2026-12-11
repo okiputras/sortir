@@ -7,14 +7,28 @@ yang ada.
 
 Dikunci login yang sama dengan Pengeluaran Operasional & Laporan Sortir
 (session "ops_authenticated").
+
+Kategori Pribadi, Peralatan (Aset), dan Belanja Barang (Transfer) dicatat di
+Pengeluaran Operasional tapi bukan biaya operasional
+(laba_mingguan.KATEGORI_DI_LUAR_LABA): tidak ikut total di sini, hanya
+disebut terpisah.
+
+Dua tab dalam satu menu (permintaan owner 2026-12-11): Biaya operasional
+(isi file ini) dan Laba Mingguan (views/laba_mingguan_tab.py). Pemilihnya
+segmented control, bukan st.tabs: hanya tab yang dipilih yang dijalankan,
+jadi tidak ada baca Sheet atau RAM untuk tab yang tidak dilihat, dan tidak
+kena tabel 52 px di tab tersembunyi (CLAUDE.md).
 """
 
+import runpy
 from datetime import datetime
+from pathlib import Path
 from zoneinfo import ZoneInfo
 
 import pandas as pd
 import streamlit as st
 
+import laba_mingguan as LM
 from gsheet_client import load_laporan, load_operasional, load_sortir
 
 JAKARTA = ZoneInfo("Asia/Jakarta")
@@ -50,6 +64,19 @@ with logout_col:
         st.session_state.ops_authenticated = False
         st.rerun()
 
+# Tab terakhir disalin ke kunci biasa, karena state widget hilang saat pindah
+# halaman (sama seperti ingat_pilihan).
+TAB_BIAYA, TAB_LABA = "📊 Biaya operasional", "💹 Laba Mingguan"
+if "lapops_tab" not in st.session_state:
+    st.session_state.lapops_tab = st.session_state.get("_lapops_tab", TAB_BIAYA)
+tab = st.segmented_control(
+    "Tampilan", [TAB_BIAYA, TAB_LABA], key="lapops_tab", label_visibility="collapsed"
+) or st.session_state.get("_lapops_tab", TAB_BIAYA)
+st.session_state._lapops_tab = tab
+if tab == TAB_LABA:
+    runpy.run_path(str(Path(__file__).with_name("laba_mingguan_tab.py")), run_name="laba_mingguan_tab")
+    st.stop()
+
 
 def format_rupiah(value) -> str:
     return f"Rp {float(value or 0):,.0f}".replace(",", ".")
@@ -77,6 +104,12 @@ df = pd.DataFrame(operasional_records)
 df["Tanggal"] = pd.to_datetime(df["Tanggal"], errors="coerce")
 df["Nominal"] = pd.to_numeric(df["Nominal"], errors="coerce").fillna(0)
 df = df.dropna(subset=["Tanggal"])
+df["Kategori"] = df["Kategori"].fillna("").astype(str)
+df_luar = df[~df["Kategori"].map(LM.masuk_laba)]
+df = df[df["Kategori"].map(LM.masuk_laba)]
+if df.empty:
+    st.info("Belum ada biaya operasional yang tercatat.")
+    st.stop()
 
 # --- filter: cabang, tipe periode, & periode spesifik ---
 f1, f2 = st.columns(2)
@@ -115,6 +148,14 @@ today = datetime.now(JAKARTA).date()
 periode_belum_selesai = is_periode_terbaru and today <= periode_terpilih.end_time.date()
 
 st.caption(f"Periode dipilih: {format_periode(periode_terpilih, tipe_periode)}")
+luar = df_luar if cabang_selected == "Semua Cabang" else df_luar[df_luar["Cabang"] == cabang_selected]
+luar = luar[luar["Tanggal"].dt.to_period(freq) == periode_terpilih]
+if not luar.empty:
+    st.caption(
+        "Dicatat tapi bukan biaya operasional (tidak ikut total di bawah): "
+        + ", ".join(f"{k} {format_rupiah(v)}" for k, v in luar.groupby("Kategori")["Nominal"].sum().items())
+        + ". Ke mana uangnya dihitung di tab **Laba Mingguan** di atas."
+    )
 if periode_belum_selesai:
     hari_terlewat = (today - periode_terpilih.start_time.date()).days + 1
     total_hari = (periode_terpilih.end_time.date() - periode_terpilih.start_time.date()).days + 1
@@ -221,6 +262,10 @@ else:
 # menentukan untung-rugi adalah biaya dibanding laba kotor -- itu kolam
 # yang benar-benar dipakai membayar sortir dan operasional.
 st.subheader("💰 Dari Omset ke Laba Bersih")
+st.caption(
+    "Hitungan cepat dengan asumsi margin. Laba kotor asli dari laporan transaksi Kasir Pintar, "
+    "per cabang, ada di tab **Laba Mingguan** di atas."
+)
 
 margin_pct = st.number_input(
     "Asumsi margin kotor (%)",

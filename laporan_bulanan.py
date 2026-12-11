@@ -122,6 +122,10 @@ def beban_bulanan(bulan, transaksi=None):
     Diukur pada September 2026: form meremehkan 12,7% di SULFAT dan 5,8% di
     PIRANHA. Baris yang produknya tidak ketemu di transaksi tetap memakai nilai
     form, karena tidak ada pembanding yang lebih baik.
+
+    Operasional tidak memasukkan Pribadi dan Belanja Barang (Transfer), dan
+    Peralatan diganti penyusutannya (1/48 per bulan); lihat
+    laba_mingguan.KATEGORI_DI_LUAR_LABA (keputusan owner 2026-12-11).
     """
     try:
         from gsheet_client import load_sortir, load_operasional
@@ -151,14 +155,20 @@ def beban_bulanan(bulan, transaksi=None):
             continue
         kand = harga.get(cab, {}).get(_norm_produk(r.get("Produk", "")))
         srt[cab] += q * statistics.median(kand) if kand else sub_form
+    import laba_mingguan
     ops = collections.defaultdict(lambda: collections.defaultdict(float))
-    for r in load_operasional():
-        if str(r.get("Tanggal", ""))[:7] == bulan:
+    ops_rows = load_operasional()
+    for r in ops_rows:
+        if str(r.get("Tanggal", ""))[:7] == bulan and laba_mingguan.masuk_laba(r.get("Kategori")):
             try:
                 ops[r.get("Cabang")][str(r.get("Kategori") or "(kosong)")] += \
                     float(str(r.get("Nominal") or 0).replace(",", ""))
             except ValueError:
                 pass
+    for cab in {r.get("Cabang") for r in ops_rows if r.get("Cabang")}:
+        susut = laba_mingguan.penyusutan_bulan(ops_rows, cab, bulan)
+        if susut:
+            ops[cab]["Penyusutan peralatan"] += susut
     for cab in set(srt) | set(ops):
         rinci = sorted(ops[cab].items(), key=lambda x: -x[1])
         hasil[cab] = (round(srt[cab]), round(sum(ops[cab].values())),

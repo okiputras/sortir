@@ -846,3 +846,88 @@ def simpan_stok_opname_barang(cabang: str, rows: list[dict]) -> None:
         akhir = gspread.utils.rowcol_to_a1(len(lama) + 1, len(header))
         ws.batch_clear([f"A{len(values) + 1}:{akhir}"])
     load_stok_opname_barang.clear()
+
+
+# Tab Laba Mingguan (views/laba_mingguan_tab.py): ringkasan laporan transaksi Kasir
+# Pintar per cabang per hari, dan saldo uang tunai + rekening yang owner isi.
+# Tab kecil (±14 baris per minggu), jadi tidak dipisah per bulan. Ditulis RAW
+# supaya Tanggal tetap teks YYYY-MM-DD (lihat catatan tanggal di CLAUDE.md).
+# Unggahan/isian ulang untuk hari yang sama ditambahkan di bawah; yang paling
+# baru yang dipakai (laba_mingguan.kp_terbaru / saldo_per_tanggal), jadi tidak
+# pernah ada baris yang dihapus atau ditimpa.
+KP_HARIAN_SHEET = "KP Harian"
+KP_HARIAN_HEADER = [
+    "Cabang", "Tanggal", "Omzet", "HPP", "Struk", "Omzet HB Kosong", "Baris",
+    "Sortir Form", "Sortir Modal", "File", "Diunggah",
+]
+SALDO_SHEET = "Saldo Uang"
+SALDO_HEADER = ["Tanggal", "Tunai", "Rekening", "Catatan", "Dicatat"]
+# Harga beli & jual tiap barang, hanya saat berubah (laba_mingguan.riwayat_harga).
+# ±55 baris per cabang per minggu; Kode ditulis RAW supaya barcode tetap teks.
+RIWAYAT_HARGA_SHEET = "Riwayat Harga"
+RIWAYAT_HARGA_HEADER = [
+    "Cabang", "Kode", "Nama", "Tanggal", "Harga Beli", "Harga Jual", "Qty per Minggu", "Dicatat",
+]
+
+
+def _tab_teks(title: str, kunci: str) -> list[dict]:
+    """Isi satu tab sebagai teks. Tab yang belum ada dianggap kosong; dicek dari
+    daftar tab tersimpan, jadi tidak menambah request."""
+    if _find_sheet(title) is None:
+        return []
+    return [r for r in _records_teks([title]) if r.get(kunci)]
+
+
+def _tambah_tab_teks(title: str, header: list[str], rows: list[dict]) -> None:
+    ws = _find_sheet(title)
+    if ws is None:
+        ws = get_spreadsheet().add_worksheet(title=title, rows=500, cols=len(header))
+        ws.update([header], "A1")
+        _worksheets.clear()
+    ws.append_rows([[r.get(c, "") for c in header] for r in rows], value_input_option="RAW")
+
+
+@st.cache_data(ttl=300, show_spinner=False)
+def load_kp_harian() -> list[dict]:
+    return _tab_teks(KP_HARIAN_SHEET, "Cabang")
+
+
+@st.cache_data(ttl=60, show_spinner=False)
+def load_saldo() -> list[dict]:
+    return _tab_teks(SALDO_SHEET, "Tanggal")
+
+
+def append_kp_harian(rows: list[dict]) -> None:
+    _tambah_tab_teks(KP_HARIAN_SHEET, KP_HARIAN_HEADER, rows)
+    load_kp_harian.clear()
+
+
+def append_saldo(rows: list[dict]) -> None:
+    _tambah_tab_teks(SALDO_SHEET, SALDO_HEADER, rows)
+    load_saldo.clear()
+
+
+@st.cache_data(ttl=300, show_spinner=False)
+def load_riwayat_harga() -> list[dict]:
+    return _tab_teks(RIWAYAT_HARGA_SHEET, "Cabang")
+
+
+def append_riwayat_harga(rows: list[dict]) -> None:
+    _tambah_tab_teks(RIWAYAT_HARGA_SHEET, RIWAYAT_HARGA_HEADER, rows)
+    load_riwayat_harga.clear()
+
+
+def load_all_laba() -> dict:
+    """Data untuk tab Laba Mingguan (Laporan Operasional)."""
+    return _parallel_load(
+        {
+            "cabang": load_cabang,
+            "kp": load_kp_harian,
+            "saldo": load_saldo,
+            "harga": load_riwayat_harga,
+            "sortir": load_sortir,
+            "laporan": load_laporan,
+            "operasional": load_operasional,
+            "so_hasil": load_stok_opname_hasil,
+        }
+    )

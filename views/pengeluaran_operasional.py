@@ -7,6 +7,14 @@ karena isinya data gaji & biaya operasional.
 
 Kredensial login: default "oki"/"oki", bisa dioverride lewat env var
 OPS_USERNAME / OPS_PASSWORD (mis. di Railway) tanpa perlu ubah kode.
+
+Kategori (keputusan owner 2026-12-11, lihat laba_mingguan.py): biaya yang
+mengurangi laba, plus tiga yang dicatat tapi bukan biaya bulan itu --
+Peralatan (Aset) disusutkan 48 bulan, Pribadi (uang owner/rumah tangga), dan
+Belanja Barang (Transfer). Biaya untuk semua cabang (sistem, bensin belanja)
+bisa disimpan sekali dengan cabang "Semua cabang (dibagi rata)": tiap cabang
+mendapat sesi sendiri berisi bagiannya, supaya edit/hapus satu cabang tidak
+menyentuh cabang lain.
 """
 
 import os
@@ -18,6 +26,7 @@ import pandas as pd
 import streamlit as st
 
 import ingat_pilihan
+import laba_mingguan as LM
 from gsheet_client import (
     append_operasional,
     delete_operasional,
@@ -30,7 +39,8 @@ JAKARTA = ZoneInfo("Asia/Jakarta")
 AUTH_USERNAME = os.environ.get("OPS_USERNAME", "oki")
 AUTH_PASSWORD = os.environ.get("OPS_PASSWORD", "oki")
 
-KATEGORI_OPTIONS = ["Listrik", "PDAM", "Gaji Karyawan", "Sewa", "Internet", "Lainnya"]
+KATEGORI_OPTIONS = LM.KATEGORI_SEMUA
+SEMUA_CABANG = "Semua cabang (dibagi rata)"
 
 st.title("🧾 Pengeluaran Operasional")
 
@@ -127,7 +137,7 @@ with col1:
 is_editing = bool(st.session_state.ops_editing_id)
 with col2:
     cabang = ingat_pilihan.selectbox(
-        "Cabang", cabang_list, key="ops_cabang_select", index=None, placeholder="Pilih cabang",
+        "Cabang", cabang_list + [SEMUA_CABANG], key="ops_cabang_select", index=None, placeholder="Pilih cabang",
         disabled=is_editing, help="Batal edit dulu untuk ganti cabang." if is_editing else None,
     )
 
@@ -172,6 +182,8 @@ if not hist.empty:
                     delete_operasional(sid)
                 st.success("Sesi berhasil dihapus.")
                 st.rerun()
+elif cabang == SEMUA_CABANG:
+    st.caption("Riwayat tampil per cabang. Pilih satu cabang untuk melihat atau mengedit bagiannya.")
 elif cabang:
     st.caption("Belum ada riwayat pengeluaran operasional untuk cabang ini.")
 else:
@@ -187,6 +199,20 @@ if st.session_state.ops_editing_id:
 
 st.subheader("Input Pengeluaran Operasional")
 st.caption("Tambah baris pakai ikon + di pojok kanan atas tabel di bawah ini.")
+with st.expander("Kategori mana yang dipilih?"):
+    st.markdown(
+        "- **Gaji Karyawan**: gaji bulanan + JHT, di cabang tempat orangnya bekerja.\n"
+        "- **Tenaga Harian**: xtra, harian, Mas Yudi.\n"
+        "- **Plastik & Kemasan**: kresek, plastik, foam. **Perlengkapan Toko**: thermal, stiker, "
+        "seragam, alat di bawah Rp1 juta.\n"
+        "- **Sistem & Aplikasi**: Kasir Pintar, Claude, Railway, Glints. **Perawatan & Servis**: "
+        "servis kulkas, motor, perbaikan. **Sampah & Iuran**: sampah, bayar kampung.\n"
+        f"- Tiga kategori ini dicatat tapi **tidak mengurangi laba bulan itu**: "
+        f"**{LM.PERALATAN}** (freezer, printer, rak, timbangan Rp1 juta ke atas; dibebankan 1/48 per bulan), "
+        f"**{LM.PRIBADI}** (uang Bapak, rumah tangga, keluarga), dan **{LM.BELANJA_TRANSFER}** "
+        "(bayar supplier lewat rekening). Ketiganya dipakai tab Laba Mingguan (menu Laporan Operasional) untuk melihat ke mana uangnya.\n"
+        f"- Biaya untuk semua cabang: pilih cabang **{SEMUA_CABANG}**, nominal dibagi sama rata."
+    )
 
 edited = st.data_editor(
     st.session_state.ops_pengeluaran,
@@ -216,7 +242,12 @@ for _, row in edited.iterrows():
 
 if pengeluaran_rows:
     st.markdown(f"**Total: {format_rupiah(total)}**")
-    if cabang:
+    if cabang == SEMUA_CABANG:
+        st.markdown(
+            f"Dibagi rata ke **{' dan '.join(cabang_list)}** (masing-masing 1/{len(cabang_list)}), "
+            f"tanggal **{tanggal.isoformat()}**"
+        )
+    elif cabang:
         st.markdown(f"Disimpan untuk cabang **{cabang}**, tanggal **{tanggal.isoformat()}**")
     else:
         st.warning("Pilih **Cabang** di bagian atas dulu.")
@@ -227,18 +258,28 @@ if st.button(
     now = datetime.now(JAKARTA)
     session_id = st.session_state.ops_editing_id or str(uuid.uuid4())
 
-    new_rows = [
-        {
-            "Session ID": session_id,
+    def baris(sid, cab, r, nominal, keterangan):
+        return {
+            "Session ID": sid,
             "Tanggal": tanggal.isoformat(),
-            "Cabang": cabang,
+            "Cabang": cab,
             "Kategori": r["Kategori"],
-            "Keterangan": r["Keterangan"],
-            "Nominal": r["Nominal"],
+            "Keterangan": keterangan,
+            "Nominal": nominal,
             "Timestamp": now.strftime("%Y-%m-%d %H:%M:%S"),
         }
-        for r in pengeluaran_rows
-    ]
+
+    if cabang == SEMUA_CABANG:
+        # satu sesi per cabang: edit/hapus di satu cabang tidak ikut menghapus bagian cabang lain
+        new_rows = []
+        for i, cab in enumerate(cabang_list):
+            sid = str(uuid.uuid4())
+            for r in pengeluaran_rows:
+                bagian = LM.bagi_rata(r["Nominal"], len(cabang_list))[i]
+                ket = f"{r['Keterangan']} (bagian 1/{len(cabang_list)} dari {format_rupiah(r['Nominal'])})".strip()
+                new_rows.append(baris(sid, cab, r, bagian, ket))
+    else:
+        new_rows = [baris(session_id, cabang, r, r["Nominal"], r["Keterangan"]) for r in pengeluaran_rows]
 
     with st.spinner("Menyimpan..."):
         if st.session_state.ops_editing_id:

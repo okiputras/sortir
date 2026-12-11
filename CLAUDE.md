@@ -20,7 +20,7 @@ A Streamlit app for Airin Fresh Mart, a 2-branch grocery/vegetable store (**SULF
     - It runs only when env `RESTART_MALAM=1` is set. The Railway Restart Policy must be **Always**: the default "On Failure" caps restarts at 10.
     - On Linux, a background thread also logs `[memori] RAM … MB` to the Railway log every 30 minutes.
     - The schedule logic is `perlu_restart`, tested in `tests/test_hemat_memori.py`.
-- Tests cover only the consignment math, the month labels of the sales history, the vegetable-request math, the Telegram sortir message, the stock-opname math and the nightly restart schedule. Run `python3 tests/test_konsinyasi.py`, `python3 tests/test_sales_history.py`, `python3 tests/test_permintaan_sayur.py`, `python3 tests/test_notif_telegram.py`, `python3 tests/test_stok_opname.py` and `python3 tests/test_hemat_memori.py`, or `pytest tests/` if pytest is installed. None of them needs Google Sheets. No linter or type checker is configured.
+- Tests cover only the consignment math, the month labels of the sales history, the vegetable-request math, the Telegram sortir message, the stock-opname math, the Laba Mingguan math and the nightly restart schedule. Run `python3 tests/test_konsinyasi.py`, `python3 tests/test_sales_history.py`, `python3 tests/test_permintaan_sayur.py`, `python3 tests/test_notif_telegram.py`, `python3 tests/test_stok_opname.py`, `python3 tests/test_laba_mingguan.py` and `python3 tests/test_hemat_memori.py`, or `pytest tests/` if pytest is installed. None of them needs Google Sheets. No linter or type checker is configured.
 
 ## Credentials
 
@@ -59,7 +59,7 @@ Every page that writes a Cabang, Nama or Tanggal therefore follows two rules:
 - Each of those four **auto-splits by month**: writes always target `<Base>_MM_YYYY` (created on first write of a new month), while reads merge the legacy un-suffixed sheet (if one still exists from before this split existed) with every monthly sheet, chronologically (`_data_sheets`). This keeps any single sheet from growing unbounded.
 - Deletes are physical (`deleteDimension`), not soft — protected by a single-cell lock in the `_Lock` tab (`_acquire_lock`/`_release_lock`) because deleting shifts row indices, and two concurrent deletes racing would otherwise corrupt each other. Rows are matched and removed by `Session ID`.
 - Bulk reads batch across every monthly sheet in one `values.batchGet` call (`_batch_get_records`) rather than one request per sheet, so the request count stays flat as monthly sheets accumulate.
-- `Produk`, `Cabang`, `Karyawan`, `ProdukMapping`, `PenjualanBulanan`, `Konsinyasi Supplier`, `Konsinyasi Produk`, `Permintaan Sayur`, `_Lock` are **not** month-split and are read/written directly by whichever module owns them.
+- `Produk`, `Cabang`, `Karyawan`, `ProdukMapping`, `PenjualanBulanan`, `Konsinyasi Supplier`, `Konsinyasi Produk`, `Permintaan Sayur`, `KP Harian`, `Saldo Uang`, `Riwayat Harga`, `_Lock` are **not** month-split and are read/written directly by whichever module owns them.
 - **Read quota.** Every app session *and* every local script share one service account, and Google caps it at ~60 read requests per minute. Going over that crashed pages with a 429 in production on 2026-11-08.
   - `_RetryHTTPClient` waits and retries 429s (and 5xx on GETs) for about a minute instead of crashing. `LOCK_TIMEOUT_SECONDS` must stay above that retry budget.
   - The worksheet list is cached (`_worksheets`, cleared when the app creates a tab).
@@ -190,16 +190,77 @@ Monthly stock count of packaged goods, done **during working hours with the stor
   - All three are written RAW and read without numericise, so kode `0000000000012` stays text.
   - Processing the same date again supersedes the earlier run: the latest Timestamp per (cabang, tanggal) wins.
 - **Out of scope** (`KATEGORI_DILEWATI` / `alasan_dilewati`): sayuran, buah, titipan, pembungkus, lauk, roti, ikan laut, weighed goods, and KP types other than Default.
-  - Since 2026-12-10, at the owner's request, also aice, beras, biji bijian, bumbu pecel, frozen, ikan asin, kerupuk and media tanam.
-  - Those categories are 39% (SULFAT) and 49% (PIRANHA) of cost of goods sold, Sep–Nov; beras alone is 24–32%. Any stock control for them happens outside this page.
-  - The staff list is filtered again on display, so a list saved under the old rules follows the new ones without re-uploading.
+  - Since 2026-12-10, at the owner's request, also aice, biji bijian, bumbu pecel, frozen, ikan asin, kerupuk and media tanam. Any stock control for them happens outside this page.
+  - **Beras is counted again since 2026-12-11** (owner's request). In Sep–Nov 2026 Kasir Pintar sales, beras was 16% (SULFAT) and 21% (PIRANHA) of cost of goods sold. Packs and sacks (11% and 17%) are counted one by one. Beras kiloan (3–4%) stays out, as a weighed good: counts are whole numbers (`angka_hitung`), so weighing it would need decimal kg in the count, the rak input and the KP import.
+  - With beras counted, stock opname covers about 40–45% of cost of goods sold.
+  - The staff list is filtered again on display, so a list saved under the old rules follows a **stricter** rule without re-uploading. A looser rule (like beras on 2026-12-11) needs the owner to save the Export Barang again, because the saved list only holds goods that counted when it was saved. Proses malam shows a notice while the saved list has no beras.
 - **Filenames:** both files carry the KP account ID, 1647357 for SULFAT and 2577435 for PIRANHA (`KP_ID`). A file from the other branch is refused.
 - **Not built yet:** the A/B/C rotation (A+B every month, C/D a third each month) suggested for January onward.
+
+### Pengeluaran Operasional categories (`laba_mingguan.KATEGORI_*`)
+
+The owner set the category list on 2026-12-11, and the Sheet's August–December rows were recategorized the same day.
+- **Three categories are recorded but are not a cost of that month** (`KATEGORI_DI_LUAR_LABA`; `masuk_laba` returns False):
+  - `Peralatan (Aset)`: freezer, printer, rak, timbangan from Rp1 juta. Depreciated over 48 months (1/48 a month), the same as Laporan Keuangan 2026.
+  - `Pribadi`: owner and household money.
+  - `Belanja Barang (Transfer)`: paying suppliers by bank transfer.
+  - Laporan Operasional and `laporan_bulanan.beban_bulanan` leave them out of totals. Any new reader of Pengeluaran Operasional must filter with `masuk_laba` too.
+- **"Semua cabang (dibagi rata)"** splits each line evenly (`bagi_rata`; the rounding remainder goes to the first branch). It saves one session per branch, so editing or deleting one branch's share never touches the other.
+- **Gaji Karyawan goes in the branch where the person works.** August–November 2026 salaries were recorded in one branch at once (a row ≥ Rp10 juta, `GAJI_SEKALIGUS`). Per-branch profit for those months can't be read, and Laba Mingguan warns about it; the all-branch total is right.
+
+### Laba Mingguan (`views/laba_mingguan_tab.py`, `laba_mingguan.py`)
+
+Owner-only tab inside the **Laporan Operasional** menu; the owner wanted one menu with two tabs (2026-12-11).
+- `views/laporan_operasional.py` checks the login, then shows a segmented control: "Biaya operasional" (its own content) or "Laba Mingguan". For Laba Mingguan it runs `laba_mingguan_tab.py` with `runpy.run_path` and stops.
+- It is a segmented control, not `st.tabs`, so only the chosen tab runs: no Sheet reads or RAM for the other one, and no 52 px tables in a hidden tab. The chosen tab is copied to a plain `session_state` key so it survives a page switch.
+- `laba_mingguan_tab.py` is not registered in `app.py`; it is not a page on its own.
+
+The owner asked on 2026-12-11 why net profit is ±Rp31 juta a month while cash + bank at month-end is under Rp10 juta. The page answers per week (Monday–Sunday) or per month, per branch. The math lives in `laba_mingguan.py` (pure functions, tested).
+- **Weekly routine:** on Monday the owner downloads last week's Kasir Pintar transaction report, one file per branch, and uploads it here. After closing on Sunday and at month-end (the stock-opname night), the owner enters cash held + bank balance.
+- **Laba** comes from the Kasir Pintar report, not an assumed margin: `omzet − modal barang terjual (Harga Beli at sale time) = laba kotor`, minus sortir, biaya operasional, penyusutan and small costs paid from the cash drawer `= laba bersih`.
+  - Sortir is revalued at Kasir Pintar's harga beli (`nilai_sortir`), because form prices run under cost (September 2026: 12.7% at SULFAT, 5.8% at PIRANHA). Products not found in the transactions keep the form value. Sortir added after an upload is scaled by that day's modal/form ratio.
+  - Biaya operasional is a daily share of the month (`jatah_biaya_harian`), because salary is paid at month-end and rent on the 20th. A finished month uses its real total. The running month uses the average of the last 3 complete months until it ends.
+  - Small drawer costs come from Laporan Harian lines whose Keterangan matches `BIAYA_LACI_RE` (plastik, bensin, sampah, xtra…). Every other drawer line is buying goods. The regex needs word boundaries: "kuli" would match "kulit lumpia", "bon" would match "abon".
+  - Only days whose report is uploaded count, for revenue and costs alike, so a missing day never reads as a loss. The page lists the missing days.
+- **Upload rules** (`baca_laporan_kp`, `gabung_file`):
+  - The branch comes from the Kasir Pintar account ID in the filename (`stok_opname.cabang_dari_nama_file`). A file renamed by hand is refused.
+  - The "Total Semua" footer row has no Timestamp and is dropped. Otherwise revenue doubles.
+  - The same item twice in one receipt is a real sale and is kept. When two files cover the same day, the file with more rows for that day wins.
+  - Today is never saved, because the day isn't finished.
+  - Only a per-branch, per-day summary (`KP Harian`) and price changes (`Riwayat Harga`) are stored in the Sheet. Per-product sales detail (section 6) is never stored.
+  - Many files can be uploaded at once to fill in history. October–November 2026 for both branches is 18 files, ±0.2 s each to parse, and 3,238 `Riwayat Harga` rows. Doing it from a laptop keeps the RAM off Railway, since the local app writes to the same Sheet.
+  - **RAM:** a week's report is ±3 MB per branch, and parsing it peaks at ±15 MB of Python heap.
+    - Streamlit keeps an uploaded file in RAM until the user presses × or the browser session ends. So after Simpan, `buang_file` removes the files from Streamlit's upload manager at once, and the uploader gets a new key. `buang_file` uses an internal Streamlit API (checked on 1.50 and 1.59.2) and silently does nothing if that API changes; re-check it after a Streamlit upgrade.
+    - `olah_file` caches the parsed summaries (±0.4 MB per file, up to 30 files, so a bulk upload isn't re-parsed on every click). Simpan clears that cache.
+    - Section 6 keeps the per-product summary in `session_state.lm_rincian`, so it stays visible after saving until the browser tab closes.
+- **Perubahan harga** (section 3; `riwayat_harga`, `harga_untuk_disimpan`, `perubahan_harga`, `harga_beli_beku`): the owner asked on 2026-12-11 whether a rice price rise from 79.000 to 80.000 on a Monday shows up as a price rise and extra capital.
+  - Laba already followed such a rise, because modal is Kasir Pintar's harga beli at sale time. But `KP Harian` holds daily totals only, so the rise itself was invisible.
+  - `Riwayat Harga` stores each product's harga beli and harga jual only when they change: one opening row per product, then a row whenever the day's price differs from its previous selling day.
+    - The day's price is the one with the most quantity sold that day; on a tie, the one sold last. So a one-off price typed by a cashier is not a change.
+    - Prices are rounded to whole rupiah, so 333,33 doesn't read as a change on every upload.
+    - About 25 harga-beli and 25–35 harga-jual changes per branch per week (Oct–Nov 2026).
+    - Re-uploading the same file adds nothing. A day saved earlier with a different price (a file downloaded before closing) gets a correcting row; the latest `Dicatat` per (product, date) wins, and repeats of the same price are dropped on read. Uploads may come in any order.
+    - Each row also stores `Qty per Minggu`: that product's quantity in the upload ÷ its days × 7.
+  - For a period, a product's price at the start (the one in force before it, or its first day if history starts inside the period) is compared with its price at the end.
+    - `Tambah Modal = qty/minggu × Δ harga beli` is the extra money needed to buy the same quantity each week.
+    - `Dampak Laba = qty/minggu × Δ untung per unit` is zero when harga jual rises by the same amount.
+    - ⚠️ marks a product whose untung per unit shrank; 🔴 marks harga jual below harga beli.
+    - Harga-jual-only changes are listed in a separate expander.
+  - Everything depends on harga beli being updated in Kasir Pintar. If a supplier raises a price and Kasir Pintar isn't updated, modal stays at the old price and laba reads too high.
+    - `harga_beli_beku` lists best sellers whose harga beli hasn't changed for 8 weeks; it returns None while history is shorter than that.
+    - In Oct–Nov 2026, beras kiloan, beras lombok 5kg, beras lahap 25kg, bawang putih and kentang never changed, while beras lahap 5kg/10kg changed 2–3 times.
+- **Ke mana uangnya** (`jembatan_uang`): between two saved balances, `laba bersih − pribadi − peralatan ± timing of cost payments` is how much money should have grown. The gap with the real change is money absorbed into stock, sales missing from every cashier report, or money that left unrecorded. Stock can be separated out only when Belanja Barang (Transfer) is recorded.
+- **Penjualan tidak dilaporkan** (`selisih_laporan_harian`): Kasir Pintar revenue against the `Cash` in Laporan Harian, per day. `Cash` repeats on every row of a session, so it counts once per Session ID. The usual gap is sales after the evening report (Rp0–700 rb a day). A day short by Rp2 juta or more is flagged as a missing report or one saved under the wrong date or branch.
+- **Stok opname:** the per-month view shows stock value from `Stok Opname Hasil` (seharusnya × harga beli), this month against last month. It covers only goods in stock-opname scope, about 40–45% of cost of goods sold. The first comparison is possible at the end of January 2027.
+- **Storage:**
+  - `KP Harian` (one row per branch per day), `Saldo Uang` and `Riwayat Harga` (±5,000 rows per branch per year) are not month-split. They are created on first save, written RAW and read as text, so `Tanggal` stays `YYYY-MM-DD` and barcodes stay text.
+  - Simpan writes `Riwayat Harga` before `KP Harian`, so a retry after a failed save doesn't record prices twice.
+  - Re-uploading a day or re-entering a balance appends a row, and the latest `Diunggah`/`Dicatat` wins (`kp_terbaru`, `saldo_per_tanggal`). Nothing is deleted or overwritten.
 
 ### Auth
 
 Two independent session-based gates (`st.session_state`, no real user accounts):
-- `ops_authenticated` (env vars `OPS_USERNAME`/`OPS_PASSWORD`, default `oki`/`oki`) gates **Update Harga**, **Pengeluaran Operasional**, **Laporan Sortir**, **Laporan Operasional** — owner-only, financial data.
+- `ops_authenticated` (env vars `OPS_USERNAME`/`OPS_PASSWORD`, default `oki`/`oki`) gates **Update Harga**, **Pengeluaran Operasional**, **Laporan Sortir**, **Laporan Operasional** (including its Laba Mingguan tab) — owner-only, financial data.
 - **Input Sortir**, **Laporan Transaksi Harian**, **Jadwal Sayur Pagi/Siang**, **Permintaan Sayur Siang** are open to all staff, no login.
 - **Stok Opname** is open to all staff for counting. Its "Proses malam" part needs owner login.
 - **Kartu Konsinyasi** is open to all staff for recording visits. Owner login is needed for its "Kelola supplier & produk" tab, because `Harga Titip` decides what suppliers get paid, and for deleting a visit older than today.
