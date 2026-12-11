@@ -15,8 +15,8 @@ Alur mingguan owner:
    cabang, lalu unggah di sini dan simpan. Yang disimpan hanya ringkasan per
    cabang per hari (tab "KP Harian"), jadi minggu-minggu lama tetap terbaca
    tanpa mengunggah ulang. Begitu disimpan, file mentahnya dibuang dari RAM
-   (buang_file); rincian per barang tetap tampil dari ringkasannya sampai
-   tab browser ditutup.
+   (hemat_memori.buang_unggahan); rincian per barang tetap tampil dari
+   ringkasannya sampai tab browser ditutup.
 2. Isi saldo uang tunai + rekening per tutup toko hari Minggu (dan di akhir
    bulan, malam stok opname). Dari dua saldo berturut-turut terlihat berapa
    laba yang benar-benar jadi uang.
@@ -35,6 +35,7 @@ from zoneinfo import ZoneInfo
 import pandas as pd
 import streamlit as st
 
+import hemat_memori
 import ingat_pilihan
 import laba_mingguan as LM
 import stok_opname as SO
@@ -70,22 +71,6 @@ def tg(d: date) -> str:
 @st.cache_data(max_entries=30, ttl=900, show_spinner=False)
 def olah_file(isi: bytes) -> dict:
     return LM.olah_laporan(LM.baca_laporan_kp(isi))
-
-
-def buang_file(files) -> None:
-    """Hapus file unggahan dari RAM server sekarang juga. Tanpa ini file
-    mentah (±3 MB per cabang per minggu) tetap di memori sampai owner menekan
-    × atau menutup tab browser. Memakai API internal Streamlit: kalau berubah
-    di versi baru, diam saja, dan file tetap terhapus saat sesi berakhir."""
-    try:
-        from streamlit.runtime import Runtime
-        from streamlit.runtime.scriptrunner import get_script_run_ctx
-
-        sesi = get_script_run_ctx().session_id
-        for f in files:
-            Runtime.instance().uploaded_file_mgr.remove_file(sesi, f.file_id)
-    except Exception:
-        pass
 
 
 # Login sudah dicek di views/laporan_operasional.py; ini hanya pengaman
@@ -137,7 +122,7 @@ st.caption(
     "riwayat lama, pilih banyak file sekaligus (mis. semua laporan Oktober–November); lebih ringan "
     "dilakukan dari laptop."
 )
-# Key berganti sesudah Simpan, supaya kotak unggah kosong lagi (lihat buang_file).
+# Key berganti sesudah Simpan, supaya kotak unggah kosong lagi (hemat_memori.buang_unggahan).
 files = st.file_uploader(
     "Laporan_….xls (berisi sheet TransaksiBarang); boleh dua cabang sekaligus",
     type=["xls"], accept_multiple_files=True, key=f"lm_unggah_{st.session_state.setdefault('lm_unggah_v', 0)}",
@@ -194,9 +179,9 @@ if unggahan:
             if harga_baru:
                 append_riwayat_harga(harga_baru)
             append_kp_harian(rows)
-        # rincian per barang tetap untuk bagian 6; file mentah dan cache-nya dibuang
+        # rincian per barang tetap untuk bagian 7; file mentah dan cache-nya dibuang
         st.session_state.lm_rincian = unggahan
-        buang_file(files)
+        hemat_memori.buang_unggahan(files)
         olah_file.clear()
         st.session_state.lm_unggah_v += 1
         st.session_state.lm_pesan = (
@@ -297,7 +282,7 @@ st.caption(
 if t["Omzet HB Kosong"] > 0.005 * t["Omzet"]:
     st.warning(
         f"Ada penjualan {rp(t['Omzet HB Kosong'])} yang harga belinya kosong di Kasir Pintar, jadi seluruhnya "
-        "terhitung untung. Isi harga belinya di Kasir Pintar; daftar barangnya tampil di bagian 6 saat filenya diunggah."
+        "terhitung untung. Isi harga belinya di Kasir Pintar; daftar barangnya tampil di bagian 7 saat filenya diunggah."
     )
 
 # tren
@@ -314,6 +299,7 @@ if len(tren) > 1:
 
 # ====================================================================== 3. perubahan harga
 st.subheader("3 · Perubahan harga")
+tambah_modal = 0.0   # dipakai bagian 4
 if not riwayat:
     st.caption("Riwayat harga mulai tercatat saat laporan transaksi diunggah dan disimpan di bagian 1.")
 else:
@@ -338,6 +324,7 @@ else:
         st.caption("Tidak ada harga beli yang berubah di periode ini (untuk hari yang laporannya sudah diunggah).")
     else:
         s = LM.ringkas_perubahan(ubah)
+        tambah_modal = s["Tambah Modal"]
         k1, k2, k3 = st.columns(3)
         k1.metric("Harga beli berubah", f"{s['Naik']} naik · {s['Turun']} turun")
         k2.metric("Modal per minggu", rp_tanda(s["Tambah Modal"]),
@@ -392,8 +379,45 @@ else:
             f"{LM.MINGGU_HARGA_BEKU} minggu (riwayat mulai {tg(mulai)}/{mulai.year})."
         )
 
-# ====================================================================== 4. tidak dilaporkan
-st.subheader("4 · Penjualan yang tidak masuk laporan kasir")
+# ====================================================================== 4. dipindahkan Senin
+st.subheader("4 · Dipindahkan Senin")
+if jenis != "Per minggu":
+    st.caption("Pilih **Per minggu** di atas: jatah operasional dan cadangan dipindahkan tiap Senin untuk minggu yang lalu.")
+else:
+    ambil = LM.boleh_diambil(t, tambah_modal)
+    if not t["Lengkap"]:
+        st.warning("Laporan minggu ini belum lengkap, jadi angka di bawah hanya untuk hari yang sudah diunggah.")
+    a1, a2, a3 = st.columns(3)
+    a1.metric("Ke kantong operasional", rp(ambil["Operasional"]),
+              help="Jatah gaji, sewa, listrik, wifi, dan bonus untuk minggu ini. Dibayar akhir bulan dari kantong ini.")
+    a2.metric("Ke kantong cadangan", rp(ambil["Cadangan"]),
+              help=f"{LM.PERSEN_CADANGAN}% laba bersih, dikurangi kenaikan modal kalau harga beli naik.")
+    a3.metric("Jumlah dipindahkan", rp(ambil["Jumlah"]),
+              delta=f"{ambil['Persen Margin']:.0f}% dari margin" if ambil["Persen Margin"] is not None else None,
+              delta_color="off")
+    st.markdown(
+        f"Setoran minggu ini dari Laporan Harian **{rp(ambil['Setoran'])}** (tunai + QRIS/debit, sesudah belanja "
+        f"laci) − dipindahkan **{rp(ambil['Jumlah'])}** = **{rp(ambil['Untuk Belanja'])}** tetap untuk belanja."
+    )
+    if ambil["Laba Bersih"] <= 0:
+        st.warning(
+            "Laba bersih minggu ini tidak positif, jadi tidak ada cadangan yang dipindahkan. Cek penyebabnya di "
+            "bagian 2 dan 3: penjualan turun, harga beli naik, atau biaya besar."
+        )
+    elif ambil["Kenaikan Modal"] > 0:
+        st.caption(
+            f"Cadangan sudah dikurangi {rp(ambil['Kenaikan Modal'])}: harga beli naik minggu ini (bagian 3), jadi "
+            "membeli ulang barang yang sama butuh uang lebih banyak."
+        )
+    st.caption(
+        f"Cadangan baru {LM.PERSEN_CADANGAN}% laba bersih: penjualan sesudah laporan malam (±Rp2,3 jt per minggu) "
+        "belum masuk setoran, dan kenaikan stok tidak terlihat di laba. Naikkan ke ±70% setelah uang malam masuk "
+        "setoran dan cadangan sudah ±Rp30 jt. Kalau di tengah minggu uang belanja kurang, pakai kantong cadangan "
+        "dulu; kantong operasional paling akhir."
+    )
+
+# ====================================================================== 5. tidak dilaporkan
+st.subheader("5 · Penjualan yang tidak masuk laporan kasir")
 harian = LM.selisih_laporan_harian(dari, sampai, cabang_list, kp, laci)
 if not harian:
     st.caption("Belum ada hari yang bisa dicek.")
@@ -417,8 +441,8 @@ else:
             "Kasir Pintar": RUPIAH, "Dilaporkan": RUPIAH, "Selisih": RUPIAH,
             "Tanggal": st.column_config.DateColumn(format="DD/MM/YYYY")})
 
-# ====================================================================== 5. uang
-st.subheader("5 · Ke mana uangnya")
+# ====================================================================== 6. uang
+st.subheader("6 · Ke mana uangnya")
 awal_key, akhir_key = (dari - timedelta(days=1)).isoformat(), sampai.isoformat()
 if awal_key in saldo and akhir_key in saldo:
     j = LM.jembatan_uang(t, saldo[awal_key], saldo[akhir_key])
@@ -509,8 +533,8 @@ if jenis == "Per bulan":
     else:
         st.caption("Belum ada hasil stok opname yang diproses bulan ini.")
 
-# ====================================================================== 6. barang
-st.subheader("6 · Barang")
+# ====================================================================== 7. barang
+st.subheader("7 · Barang")
 rincian = unggahan or st.session_state.get("lm_rincian")
 if not rincian:
     st.caption("Unggah laporan transaksi di bagian 1 untuk melihat laba per kategori dan per barang.")

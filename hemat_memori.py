@@ -72,6 +72,25 @@ def lepas_memori() -> None:
         pass
 
 
+def buang_unggahan(files) -> None:
+    """Hapus file unggahan dari RAM server sekarang juga. Tanpa ini Streamlit
+    menyimpan file mentah (laporan transaksi ±3 MB per cabang per minggu) di
+    memori sampai pengguna menekan × atau menutup tab browser. Dipakai sesudah
+    isinya diringkas (tab Laba Mingguan dan Perlu Dibeli); kotak unggahnya
+    diberi key baru supaya kosong lagi. Memakai API internal Streamlit (dicek
+    di 1.50 dan 1.59.2): kalau berubah di versi baru, diam saja, dan file
+    tetap terhapus saat sesi berakhir."""
+    try:
+        from streamlit.runtime import Runtime
+        from streamlit.runtime.scriptrunner import get_script_run_ctx
+
+        sesi = get_script_run_ctx().session_id
+        for f in files or []:
+            Runtime.instance().uploaded_file_mgr.remove_file(sesi, f.file_id)
+    except Exception:
+        pass
+
+
 def perlu_restart(sekarang: datetime, mulai: datetime, sepi_detik: float) -> bool:
     """Restart kalau sudah lewat jam 21.00 (sampai 02.59 dini hari), proses ini
     hidup sejak sebelum jam 21.00 itu (yang baru menyala sesudahnya tidak

@@ -13,8 +13,9 @@ Pengeluaran Operasional tapi bukan biaya operasional
 (laba_mingguan.KATEGORI_DI_LUAR_LABA): tidak ikut total di sini, hanya
 disebut terpisah.
 
-Dua tab dalam satu menu (permintaan owner 2026-12-11): Biaya operasional
-(isi file ini) dan Laba Mingguan (views/laba_mingguan_tab.py). Pemilihnya
+Tiga tab dalam satu menu (permintaan owner 2026-12-11): Biaya operasional
+(isi file ini), Laba Mingguan (views/laba_mingguan_tab.py), dan Perlu Dibeli
+(views/perlu_dibeli_tab.py). Pemilihnya
 segmented control, bukan st.tabs: hanya tab yang dipilih yang dijalankan,
 jadi tidak ada baca Sheet atau RAM untuk tab yang tidak dilihat, dan tidak
 kena tabel 52 px di tab tersembunyi (CLAUDE.md).
@@ -66,15 +67,16 @@ with logout_col:
 
 # Tab terakhir disalin ke kunci biasa, karena state widget hilang saat pindah
 # halaman (sama seperti ingat_pilihan).
-TAB_BIAYA, TAB_LABA = "📊 Biaya operasional", "💹 Laba Mingguan"
+TAB_BIAYA, TAB_LABA, TAB_BELI = "📊 Biaya operasional", "💹 Laba Mingguan", "🛒 Perlu Dibeli"
 if "lapops_tab" not in st.session_state:
     st.session_state.lapops_tab = st.session_state.get("_lapops_tab", TAB_BIAYA)
 tab = st.segmented_control(
-    "Tampilan", [TAB_BIAYA, TAB_LABA], key="lapops_tab", label_visibility="collapsed"
+    "Tampilan", [TAB_BIAYA, TAB_LABA, TAB_BELI], key="lapops_tab", label_visibility="collapsed"
 ) or st.session_state.get("_lapops_tab", TAB_BIAYA)
 st.session_state._lapops_tab = tab
-if tab == TAB_LABA:
-    runpy.run_path(str(Path(__file__).with_name("laba_mingguan_tab.py")), run_name="laba_mingguan_tab")
+SKRIP_TAB = {TAB_LABA: "laba_mingguan_tab", TAB_BELI: "perlu_dibeli_tab"}
+if tab in SKRIP_TAB:
+    runpy.run_path(str(Path(__file__).with_name(SKRIP_TAB[tab] + ".py")), run_name=SKRIP_TAB[tab])
     st.stop()
 
 

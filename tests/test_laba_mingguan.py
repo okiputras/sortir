@@ -262,6 +262,20 @@ def test_harga_beli_beku_hanya_kalau_riwayat_cukup_panjang():
     assert L.harga_beli_beku(r, "PIRANHA", date(2026, 11, 30)) is None
 
 
+def test_dipindahkan_senin_operasional_dan_separuh_laba():
+    total = {"Biaya Operasional": 9_300_000, "Laba Bersih": 7_500_000, "Laba Kotor": 19_200_000,
+             "Dilaporkan": 155_000_000, "Laci Keluar": 50_000_000}
+    a = L.boleh_diambil(total)
+    assert a["Operasional"] == 9_300_000 and a["Cadangan"] == 3_750_000 and a["Jumlah"] == 13_050_000
+    assert round(a["Persen Margin"]) == 68 and a["Untuk Belanja"] == 105_000_000 - 13_050_000
+    # harga beli naik Rp978 rb per minggu: cadangan dikurangi sebesar itu
+    assert L.boleh_diambil(total, tambah_modal=978_000)["Cadangan"] == 3_750_000 - 978_000
+    # harga turun tidak menambah cadangan; minggu rugi = tanpa cadangan
+    assert L.boleh_diambil(total, tambah_modal=-500_000)["Cadangan"] == 3_750_000
+    rugi = dict(total, **{"Laba Bersih": -1_000_000})
+    assert L.boleh_diambil(rugi)["Cadangan"] == 0 and L.boleh_diambil(rugi)["Operasional"] == 9_300_000
+
+
 if __name__ == "__main__":
     lulus = 0
     for nama, fn in list(globals().items()):

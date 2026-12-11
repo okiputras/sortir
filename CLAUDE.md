@@ -20,7 +20,7 @@ A Streamlit app for Airin Fresh Mart, a 2-branch grocery/vegetable store (**SULF
     - It runs only when env `RESTART_MALAM=1` is set. The Railway Restart Policy must be **Always**: the default "On Failure" caps restarts at 10.
     - On Linux, a background thread also logs `[memori] RAM … MB` to the Railway log every 30 minutes.
     - The schedule logic is `perlu_restart`, tested in `tests/test_hemat_memori.py`.
-- Tests cover only the consignment math, the month labels of the sales history, the vegetable-request math, the Telegram sortir message, the stock-opname math, the Laba Mingguan math and the nightly restart schedule. Run `python3 tests/test_konsinyasi.py`, `python3 tests/test_sales_history.py`, `python3 tests/test_permintaan_sayur.py`, `python3 tests/test_notif_telegram.py`, `python3 tests/test_stok_opname.py`, `python3 tests/test_laba_mingguan.py` and `python3 tests/test_hemat_memori.py`, or `pytest tests/` if pytest is installed. None of them needs Google Sheets. No linter or type checker is configured.
+- Tests cover only the consignment math, the month labels of the sales history, the vegetable-request math, the Telegram sortir message, the stock-opname math, the Laba Mingguan math, the Perlu Dibeli math and the nightly restart schedule. Run `python3 tests/test_konsinyasi.py`, `python3 tests/test_sales_history.py`, `python3 tests/test_permintaan_sayur.py`, `python3 tests/test_notif_telegram.py`, `python3 tests/test_stok_opname.py`, `python3 tests/test_laba_mingguan.py`, `python3 tests/test_perlu_dibeli.py` and `python3 tests/test_hemat_memori.py`, or `pytest tests/` if pytest is installed. None of them needs Google Sheets. No linter or type checker is configured.
 
 ## Credentials
 
@@ -210,10 +210,10 @@ The owner set the category list on 2026-12-11, and the Sheet's August–December
 
 ### Laba Mingguan (`views/laba_mingguan_tab.py`, `laba_mingguan.py`)
 
-Owner-only tab inside the **Laporan Operasional** menu; the owner wanted one menu with two tabs (2026-12-11).
-- `views/laporan_operasional.py` checks the login, then shows a segmented control: "Biaya operasional" (its own content) or "Laba Mingguan". For Laba Mingguan it runs `laba_mingguan_tab.py` with `runpy.run_path` and stops.
-- It is a segmented control, not `st.tabs`, so only the chosen tab runs: no Sheet reads or RAM for the other one, and no 52 px tables in a hidden tab. The chosen tab is copied to a plain `session_state` key so it survives a page switch.
-- `laba_mingguan_tab.py` is not registered in `app.py`; it is not a page on its own.
+Owner-only tab inside the **Laporan Operasional** menu; the owner wanted one menu with tabs (2026-12-11).
+- `views/laporan_operasional.py` checks the login, then shows a segmented control: "Biaya operasional" (its own content), "Laba Mingguan" or "Perlu Dibeli". For the last two it runs `laba_mingguan_tab.py` or `perlu_dibeli_tab.py` with `runpy.run_path` (`SKRIP_TAB`) and stops.
+- It is a segmented control, not `st.tabs`, so only the chosen tab runs: no Sheet reads or RAM for the others, and no 52 px tables in a hidden tab. The chosen tab is copied to a plain `session_state` key so it survives a page switch.
+- The tab scripts are not registered in `app.py`; they are not pages on their own.
 
 The owner asked on 2026-12-11 why net profit is ±Rp31 juta a month while cash + bank at month-end is under Rp10 juta. The page answers per week (Monday–Sunday) or per month, per branch. The math lives in `laba_mingguan.py` (pure functions, tested).
 - **Weekly routine:** on Monday the owner downloads last week's Kasir Pintar transaction report, one file per branch, and uploads it here. After closing on Sunday and at month-end (the stock-opname night), the owner enters cash held + bank balance.
@@ -227,12 +227,12 @@ The owner asked on 2026-12-11 why net profit is ±Rp31 juta a month while cash +
   - The "Total Semua" footer row has no Timestamp and is dropped. Otherwise revenue doubles.
   - The same item twice in one receipt is a real sale and is kept. When two files cover the same day, the file with more rows for that day wins.
   - Today is never saved, because the day isn't finished.
-  - Only a per-branch, per-day summary (`KP Harian`) and price changes (`Riwayat Harga`) are stored in the Sheet. Per-product sales detail (section 6) is never stored.
+  - Only a per-branch, per-day summary (`KP Harian`) and price changes (`Riwayat Harga`) are stored in the Sheet. Per-product sales detail (section 7) is never stored.
   - Many files can be uploaded at once to fill in history. October–November 2026 for both branches is 18 files, ±0.2 s each to parse, and 3,238 `Riwayat Harga` rows. Doing it from a laptop keeps the RAM off Railway, since the local app writes to the same Sheet.
   - **RAM:** a week's report is ±3 MB per branch, and parsing it peaks at ±15 MB of Python heap.
-    - Streamlit keeps an uploaded file in RAM until the user presses × or the browser session ends. So after Simpan, `buang_file` removes the files from Streamlit's upload manager at once, and the uploader gets a new key. `buang_file` uses an internal Streamlit API (checked on 1.50 and 1.59.2) and silently does nothing if that API changes; re-check it after a Streamlit upgrade.
+    - Streamlit keeps an uploaded file in RAM until the user presses × or the browser session ends. So after Simpan, `hemat_memori.buang_unggahan` removes the files from Streamlit's upload manager at once, and the uploader gets a new key. It uses an internal Streamlit API (checked on 1.50 and 1.59.2) and silently does nothing if that API changes; re-check it after a Streamlit upgrade.
     - `olah_file` caches the parsed summaries (±0.4 MB per file, up to 30 files, so a bulk upload isn't re-parsed on every click). Simpan clears that cache.
-    - Section 6 keeps the per-product summary in `session_state.lm_rincian`, so it stays visible after saving until the browser tab closes.
+    - Section 7 keeps the per-product summary in `session_state.lm_rincian`, so it stays visible after saving until the browser tab closes. The Perlu Dibeli tab reuses it.
 - **Perubahan harga** (section 3; `riwayat_harga`, `harga_untuk_disimpan`, `perubahan_harga`, `harga_beli_beku`): the owner asked on 2026-12-11 whether a rice price rise from 79.000 to 80.000 on a Monday shows up as a price rise and extra capital.
   - Laba already followed such a rise, because modal is Kasir Pintar's harga beli at sale time. But `KP Harian` holds daily totals only, so the rise itself was invisible.
   - `Riwayat Harga` stores each product's harga beli and harga jual only when they change: one opening row per product, then a row whenever the day's price differs from its previous selling day.
@@ -256,11 +256,44 @@ The owner asked on 2026-12-11 why net profit is ±Rp31 juta a month while cash +
   - `KP Harian` (one row per branch per day), `Saldo Uang` and `Riwayat Harga` (±5,000 rows per branch per year) are not month-split. They are created on first save, written RAW and read as text, so `Tanggal` stays `YYYY-MM-DD` and barcodes stay text.
   - Simpan writes `Riwayat Harga` before `KP Harian`, so a retry after a failed save doesn't record prices twice.
   - Re-uploading a day or re-entering a balance appends a row, and the latest `Diunggah`/`Dicatat` wins (`kp_terbaru`, `saldo_per_tanggal`). Nothing is deleted or overwritten.
+- **Dipindahkan Senin** (section 4, week view only; `boleh_diambil`): the owner moves money out of the buying pool once a week, on Monday, not daily (2026-12-11).
+  - The pool is the daily setoran: cash and QRIS/debit after drawer spending. The owner keeps two pockets, usually in the bank because QRIS/debit (±Rp6,9 jt a day in November) already lands there.
+  - Operasional pocket: the week's `Biaya Operasional` share. Salary, rent, electricity, wifi and bonuses are paid from it at month-end.
+  - Cadangan pocket: `PERSEN_CADANGAN` (50%) of laba bersih, minus the week's extra capital from rising harga beli (section 3), and never below 0.
+  - Why only 50%: laba is computed from Kasir Pintar sales, but ±Rp10 jt a month of sales after the evening report (counting starts 19.30, the store closes 20.00) never reaches the setoran, and stock growth doesn't show in laba. Raise it to ±70% once that money reaches the setoran and the reserve is ±Rp30 jt.
+  - November 2026 margin split: operasional 48%, sortir 7%, drawer costs 4%, sales not in the setoran 12%, laba available as cash ±29%. Taking the whole margin leaves buying money short.
+  - Week of 23–29 Nov 2026: Rp9,3 jt to operasional + Rp2,8 jt cadangan (50% × Rp7,5 jt − Rp978 rb for the egg price rise).
+
+### Perlu Dibeli (`views/perlu_dibeli_tab.py`, `perlu_dibeli.py`)
+
+Owner-only tab in Laporan Operasional (2026-12-11). It answers "what to buy this week" from what sold and the stock now, and lists stock that should not be bought again. The math lives in `perlu_dibeli.py` (pure functions, tested). Nothing is saved to the Sheet.
+- **Inputs:**
+  - Kasir Pintar transaction reports, 1–4 weeks. The tab reuses `lm_rincian` from the Laba Mingguan tab, or the owner uploads here.
+  - A fresh Export Barang for stock, one per branch.
+  - Both are summarized into `session_state` (`pd_penjualan`, `pd_stok`), and the raw files are released at once (`hemat_memori.buang_unggahan`).
+- **Formula** (`rencana`): `perlu = ceil(laju per hari × hari sampai belanja berikutnya × (1 + cadangan) − stok)`.
+  - Defaults: 7 days and 20%, the same cadangan as satuan goods in Jadwal Sayur / Proyeksi Stok Habis.
+  - Laju = quantity sold ÷ the calendar span of the reports.
+  - Buying "as much as sold" alone would keep excess stock forever; the owner asked to look at stock first.
+- **Scope:**
+  - Same as Stok Opname (`stok_opname.alasan_dilewati`), plus `dijual_kiloan`: "kg" with no number in front ("salak kg", "KENTANG KOTOR KG") counts as weighed. The 10 Dec 2026 Export Barang has many products with an empty category.
+  - When Export Barang's category is empty, the transaction report's category is used.
+  - Brands ordered through visiting salesmen (`MERK_SALES`, the same list Proyeksi Stok Habis excludes) get their own table.
+- **Statuses:**
+  - **Habis:** stock ≤ 0 but it sold. It is either sold out, or the delivery wasn't recorded in Kasir Pintar.
+  - **Berlebih:** cover > 8 weeks.
+  - **Tidak laku:** no sales in ≥ 28 days of reports. Shorter reports never mark it, since slow goods often skip a week.
+  - **Cek fisik** (`stok_tidak_wajar`), with no quantity computed: stock < 0, ≥ 10.000, cover > 52 weeks, or ≥ 500 with cover > 26 weeks.
+  - Export Barang of 10 Dec 2026: most stock looked plausible (SULFAT 561 of 844 products at 1–50). A few dozen were absurd (up to 728.191), which made the paper stock value run into billions.
+- **Trust:**
+  - Kasir Pintar stock is only reliable after a processed stock opname, and only if deliveries are recorded at both branches. SULFAT records about 300 a month; PIRANHA is unconfirmed.
+  - The tab warns while no `Stok Opname Hasil` exists for the branch, and when the Export Barang is more than a day old.
+- **Smoke test** (Nov 2026 sales + 10 Dec exports): SULFAT 98 products to buy (±Rp11,1 jt), PIRANHA 174 (±Rp8,7 jt). Beras tops both lists.
 
 ### Auth
 
 Two independent session-based gates (`st.session_state`, no real user accounts):
-- `ops_authenticated` (env vars `OPS_USERNAME`/`OPS_PASSWORD`, default `oki`/`oki`) gates **Update Harga**, **Pengeluaran Operasional**, **Laporan Sortir**, **Laporan Operasional** (including its Laba Mingguan tab) — owner-only, financial data.
+- `ops_authenticated` (env vars `OPS_USERNAME`/`OPS_PASSWORD`, default `oki`/`oki`) gates **Update Harga**, **Pengeluaran Operasional**, **Laporan Sortir**, **Laporan Operasional** (including its Laba Mingguan and Perlu Dibeli tabs) — owner-only, financial data.
 - **Input Sortir**, **Laporan Transaksi Harian**, **Jadwal Sayur Pagi/Siang**, **Permintaan Sayur Siang** are open to all staff, no login.
 - **Stok Opname** is open to all staff for counting. Its "Proses malam" part needs owner login.
 - **Kartu Konsinyasi** is open to all staff for recording visits. Owner login is needed for its "Kelola supplier & produk" tab, because `Harga Titip` decides what suppliers get paid, and for deleting a visit older than today.

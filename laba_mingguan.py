@@ -779,3 +779,35 @@ def harga_beli_beku(riwayat: dict, cabang: str, sampai: date, minggu: int = MING
                       "Harga Jual": akhir["HJ"], "Sejak": ubah, "Dari Awal": ubah == ev[0]["Tanggal"],
                       "Omzet per Minggu": akhir["Qty"] * akhir["HJ"]})
     return sorted(hasil, key=lambda h: -h["Omzet per Minggu"])[:n]
+
+
+# ------------------------------------------------------------------ dipindahkan Senin
+# Owner memutar setoran harian (tunai + QRIS/debit) untuk belanja, lalu tiap
+# Senin memindahkan dua jatah ke kantong terpisah (keputusan 2026-12-11):
+# operasional (gaji, sewa, listrik, wifi, bonus dibayar akhir bulan dari
+# kantong ini) dan cadangan/laba. Cadangan baru 50% laba bersih, karena laba
+# dihitung dari penjualan Kasir Pintar padahal ±Rp10 jt/bulan penjualan
+# sesudah laporan malam (19.30–20.00) belum masuk setoran, dan kenaikan stok
+# tidak terlihat di laba. Naikkan ke ±70% setelah uang malam masuk setoran dan
+# cadangan sudah ±Rp30 jt. November 2026: margin = operasional 48% + sortir 7%
+# + biaya laci 4% + penjualan tak sampai setoran 12% + laba uang ±29%.
+PERSEN_CADANGAN = 50
+
+
+def boleh_diambil(total: dict, tambah_modal: float = 0.0, persen: float = PERSEN_CADANGAN) -> dict:
+    """Yang dipindahkan dari uang belanja untuk satu periode (rekap_periode
+    "Total"): jatah biaya operasional + persen × laba bersih. Kalau harga beli
+    naik (perubahan_harga, tambah modal per minggu), cadangan dikurangi
+    sebesar itu, karena membeli ulang barang yang sama butuh uang lebih
+    banyak. Cadangan tidak pernah minus: minggu rugi = tidak ada cadangan."""
+    ops = total["Biaya Operasional"]
+    naik = max(0.0, tambah_modal)
+    cadangan = max(0.0, persen / 100 * total["Laba Bersih"] - naik)
+    jumlah = ops + cadangan
+    setoran = total["Dilaporkan"] - total["Laci Keluar"]
+    return {
+        "Operasional": ops, "Cadangan": cadangan, "Jumlah": jumlah, "Kenaikan Modal": naik,
+        "Laba Bersih": total["Laba Bersih"],
+        "Persen Margin": jumlah / total["Laba Kotor"] * 100 if total["Laba Kotor"] > 0 else None,
+        "Setoran": setoran, "Untuk Belanja": setoran - jumlah,
+    }
