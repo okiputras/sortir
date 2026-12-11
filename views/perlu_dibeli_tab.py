@@ -13,6 +13,10 @@ disimpan ke Sheet. Ringkasannya disimpan di session_state (pd_penjualan,
 pd_stok) dan file mentahnya langsung dilepas dari RAM
 (hemat_memori.buang_unggahan), jadi daftar tetap tampil sampai tab browser
 ditutup.
+
+Tata letak untuk laptop (halaman ini lebar, lihat app.py): unggahan dilipat
+begitu datanya siap, pengaturan satu baris, empat kartu angka, lalu satu daftar
+sekaligus lewat pilihan Perlu dibeli / Lewat sales / Stok tertahan / Cek fisik.
 """
 
 from __future__ import annotations
@@ -35,6 +39,13 @@ RUPIAH = st.column_config.NumberColumn(format="localized")
 
 def rp(v: float) -> str:
     return "Rp" + f"{v:,.0f}".replace(",", ".")
+
+
+def rp_singkat(v: float) -> str:
+    """Rp14,4 jt / Rp860 rb -- untuk kartu angka, supaya tidak terpotong."""
+    if abs(v) >= 1_000_000:
+        return f"Rp{v / 1e6:,.1f} jt".replace(",", "#").replace(".", ",").replace("#", ".")
+    return f"Rp{v / 1e3:,.0f} rb".replace(",", ".")
 
 
 def tg(d) -> str:
@@ -77,79 +88,84 @@ def file_cabang(f, jenis_diminta: str):
     return cab, isi
 
 
-# ====================================================================== 1. penjualan
-st.subheader("1 · Yang terjual")
+# ====================================================================== data
 penjualan = st.session_state.get("pd_penjualan") or st.session_state.get("lm_rincian")
-if penjualan:
-    asal = "diunggah di sini" if st.session_state.get("pd_penjualan") else "diunggah di tab Laba Mingguan"
-    rentang = []
-    for c in cabang_list:
-        _, n, a, b = PD.penjualan_cabang(penjualan, c)
-        rentang.append(f"{c} {tg(a)}–{tg(b)} ({n} hari)" if n else f"{c} belum ada")
-    st.caption(f"Dari laporan transaksi yang {asal}: " + ", ".join(rentang) + ".")
-laporan = st.file_uploader(
-    "Laporan transaksi (Laporan_….xls), 1–4 minggu terakhir, boleh dua cabang sekaligus"
-    + (" — untuk mengganti yang di atas" if penjualan else ""),
-    type=["xls"], accept_multiple_files=True, key=f"pd_laporan_{versi}",
-    help="Makin panjang (mis. 4 minggu), makin stabil laju jual barang yang lambat laku.",
-)
-if laporan:
-    per_file = []
-    for f in laporan:
-        cab, isi = file_cabang(f, SO.FILE_LAPORAN)
-        if cab:
-            try:
-                per_file.append((cab, f.name, olah_laporan(isi)))
-            except ValueError as e:
-                st.error(f"**{f.name}**: {e}")
-    if per_file:
-        st.session_state.pd_penjualan = LM.gabung_file(per_file)
-        hemat_memori.buang_unggahan(laporan)
-        olah_laporan.clear()
-        st.session_state.pd_unggah_v += 1
-        st.rerun()
-
-# ====================================================================== 2. stok
-st.subheader("2 · Stok sekarang")
 stok = st.session_state.setdefault("pd_stok", {})
-if stok:
-    st.caption("Export Barang: " + ", ".join(
-        f"{c} diunduh {v['Waktu']:%d/%m %H.%M}" if v["Waktu"] else f"{c} ({v['File']})" for c, v in sorted(stok.items())
-    ) + ".")
-export = st.file_uploader(
-    "Export Barang (DATA_BARANG_….xls), satu per cabang, unduh tepat sebelum belanja",
-    type=["xls"], accept_multiple_files=True, key=f"pd_export_{versi}",
-    help="Kasir Pintar › Database › Barang atau Jasa › Export/Import Edit Produk › Export Barang.",
+rentang_jual = {}
+for c in cabang_list:
+    if penjualan:
+        _, n, a, b = PD.penjualan_cabang(penjualan, c)
+        if n:
+            rentang_jual[c] = (n, a, b)
+siap = [c for c in cabang_list if c in stok and c in rentang_jual]
+status_data = " · ".join(
+    f"{c}: " + (f"terjual {tg(rentang_jual[c][1])}–{tg(rentang_jual[c][2])}" if c in rentang_jual else "laporan belum")
+    + (f", stok {stok[c]['Waktu']:%d/%m %H.%M}" if c in stok and stok[c]["Waktu"] else (", stok ada" if c in stok else ", stok belum"))
+    for c in cabang_list
 )
-if export:
-    ada = False
-    for f in export:
-        cab, isi = file_cabang(f, SO.FILE_EXPORT_BARANG)
-        if cab:
-            try:
-                stok[cab] = {"Barang": olah_barang(isi), "Waktu": SO.waktu_export(f.name), "File": f.name}
-                ada = True
-            except ValueError as e:
-                st.error(f"**{f.name}**: {e}")
-    if ada:
-        hemat_memori.buang_unggahan(export)
-        olah_barang.clear()
-        st.session_state.pd_unggah_v += 1
-        st.rerun()
+with st.expander(f"📤 Data · {status_data}", expanded=not siap):
+    d1, d2 = st.columns(2, gap="medium")
+    with d1:
+        st.markdown("**1 · Yang terjual**")
+        if penjualan:
+            asal = "diunggah di sini" if st.session_state.get("pd_penjualan") else "dari tab Laba Mingguan"
+            st.caption(f"Laporan transaksi {asal}. Unggah lagi untuk mengganti.")
+        laporan = st.file_uploader(
+            "Laporan transaksi (Laporan_….xls), 1–4 minggu terakhir, boleh dua cabang sekaligus",
+            type=["xls"], accept_multiple_files=True, key=f"pd_laporan_{versi}",
+            help="Makin panjang (mis. 4 minggu), makin stabil laju jual barang yang lambat laku.",
+        )
+    with d2:
+        st.markdown("**2 · Stok sekarang**")
+        st.caption("Kasir Pintar › Database › Barang atau Jasa › Export/Import Edit Produk › Export Barang.")
+        export = st.file_uploader(
+            "Export Barang (DATA_BARANG_….xls), satu per cabang, unduh tepat sebelum belanja",
+            type=["xls"], accept_multiple_files=True, key=f"pd_export_{versi}",
+        )
+    if laporan:
+        per_file = []
+        for f in laporan:
+            cab, isi = file_cabang(f, SO.FILE_LAPORAN)
+            if cab:
+                try:
+                    per_file.append((cab, f.name, olah_laporan(isi)))
+                except ValueError as e:
+                    st.error(f"**{f.name}**: {e}")
+        if per_file:
+            st.session_state.pd_penjualan = LM.gabung_file(per_file)
+            hemat_memori.buang_unggahan(laporan)
+            olah_laporan.clear()
+            st.session_state.pd_unggah_v += 1
+            st.rerun()
+    if export:
+        ada = False
+        for f in export:
+            cab, isi = file_cabang(f, SO.FILE_EXPORT_BARANG)
+            if cab:
+                try:
+                    stok[cab] = {"Barang": olah_barang(isi), "Waktu": SO.waktu_export(f.name), "File": f.name}
+                    ada = True
+                except ValueError as e:
+                    st.error(f"**{f.name}**: {e}")
+        if ada:
+            hemat_memori.buang_unggahan(export)
+            olah_barang.clear()
+            st.session_state.pd_unggah_v += 1
+            st.rerun()
 
-siap = [c for c in cabang_list if c in stok and penjualan and PD.penjualan_cabang(penjualan, c)[1]]
 if not siap:
     st.info(
-        "Unggah laporan transaksi minggu lalu dan Export Barang dari cabang yang sama. Laporan yang sudah "
-        "diunggah di tab Laba Mingguan langsung terpakai di sini."
+        "Unggah laporan transaksi minggu lalu dan Export Barang dari cabang yang sama (di bagian **Data** di atas). "
+        "Laporan yang sudah diunggah di tab Laba Mingguan langsung terpakai di sini."
     )
     st.stop()
 
-# ====================================================================== 3. perlu dibeli
-st.subheader("3 · Perlu dibeli")
-k1, k2, k3 = st.columns([2, 1, 1])
+# ====================================================================== pengaturan
+k1, k2, k3, k4 = st.columns([2, 1.2, 1.2, 3], vertical_alignment="bottom")
 with k1:
     cab = (st.segmented_control("Cabang", siap, default=siap[0], key="pd_cabang") or siap[0]) if len(siap) > 1 else siap[0]
+    if len(siap) == 1:
+        st.markdown(f"**Cabang {cab}**")
 with k2:
     hari_belanja = st.number_input("Belanja lagi dalam (hari)", 1, 30, PD.HARI_BELANJA, key="pd_hari",
                                    help="Stok harus cukup sampai belanja berikutnya.")
@@ -161,32 +177,44 @@ jual, hari_data, dari, sampai = PD.penjualan_cabang(penjualan, cab)
 barang = stok[cab]["Barang"]
 baris = PD.rencana(barang, jual, hari_data, hari_belanja, cadangan)
 s = PD.ringkas(baris)
+with k4:
+    st.caption(
+        f"Laju jual dari {hari_data} hari laporan ({tg(dari)}–{tg(sampai)}). Perlu dibeli = laju per hari × "
+        f"{hari_belanja} hari × (1 + {cadangan}%) − stok, dibulatkan ke atas. Sayur, buah, titipan, frozen, dan "
+        "barang kiloan tidak ikut (stoknya tidak dijaga di Kasir Pintar)."
+    )
 
+peringatan = []
 so = [r for r in load_stok_opname_hasil() if r.get("Cabang") == cab]
-if so:
-    st.caption(f"Stok opname terakhir diproses untuk {cab}: {max(str(r.get('Tanggal Hitung')) for r in so)[:10]}.")
-else:
-    st.warning(
-        f"Belum ada stok opname yang diproses untuk {cab}. Stok di Kasir Pintar belum direset, jadi kolom "
-        "**Perlu dibeli** masih perkiraan: cek raknya sebelum memesan. Barang yang angka stoknya janggal dipisah "
-        "di bagian 6."
+if not so:
+    peringatan.append(
+        f"Belum ada stok opname yang diproses untuk {cab}: stok di Kasir Pintar belum direset, jadi **Perlu "
+        "dibeli** masih perkiraan. Cek raknya sebelum memesan; angka stok yang janggal dipisah di **Cek fisik**."
     )
 waktu = stok[cab]["Waktu"]
 if waktu and (hari_ini - waktu.date()).days > 1:
-    st.warning(f"Export Barang {cab} diunduh {waktu:%d/%m}; stoknya sudah berubah sejak itu. Unduh yang baru.")
+    peringatan.append(f"Export Barang {cab} diunduh {waktu:%d/%m}; stoknya sudah berubah sejak itu. Unduh yang baru.")
 if waktu and sampai and waktu.date() < sampai:
-    st.caption("Export Barang lebih lama dari laporan transaksi, jadi penjualan sesudah export belum mengurangi stok.")
+    peringatan.append("Export Barang lebih lama dari laporan transaksi, jadi penjualan sesudah export belum "
+                      "mengurangi stok.")
+if peringatan:
+    st.warning("\n".join(f"- {x}" for x in peringatan))
+elif so:
+    st.caption(f"Stok opname terakhir diproses untuk {cab}: {max(str(r.get('Tanggal Hitung')) for r in so)[:10]}.")
 
 m1, m2, m3, m4 = st.columns(4)
-m1.metric("Perlu dibeli", f"{s['Perlu Dibeli']} barang")
-m2.metric("Perkiraan uang", rp(s["Perkiraan Rp"]), help="Jumlah perlu dibeli × harga beli di Kasir Pintar.")
-m3.metric("Stok tertahan", rp(s["Tertahan Rp"]), help="Nilai stok yang berlebih (>8 minggu) atau tidak laku.")
-m4.metric("Cek fisik", f"{s['Cek']} barang")
-st.caption(
-    f"Laju jual dari {hari_data} hari laporan ({tg(dari)}–{tg(sampai)}). Perlu dibeli = laju per hari × "
-    f"{hari_belanja} hari × (1 + {cadangan}%) − stok, dibulatkan ke atas. Sayur, buah, titipan, frozen, barang "
-    "kiloan, dll. tidak ikut karena stoknya tidak dijaga di Kasir Pintar (sama dengan Stok Opname)."
-)
+n_sales = sum(1 for b in baris if b["Lewat Sales"] and b["Status"] in (PD.BELI, PD.HABIS))
+m1.metric("Perlu dibeli", f"{s['Perlu Dibeli']} barang", border=True, delta_color="off",
+          delta=f"{s['Perlu Dibeli'] - n_sales} belanja + {n_sales} lewat sales" if n_sales else None)
+m2.metric("Perkiraan uang belanja", rp_singkat(s["Perkiraan Rp"]), border=True,
+          help="Jumlah perlu dibeli × harga beli di Kasir Pintar, termasuk barang yang dipesan lewat sales.")
+m3.metric("Uang tertahan di stok", rp_singkat(s["Tertahan Rp"]), border=True,
+          help="Nilai stok yang berlebih (cukup >8 minggu) atau tidak laku.")
+m4.metric("Angka stok janggal", f"{s['Cek']} barang", border=True, help="Perlu dicek fisik di rak.")
+
+
+def urut(b):
+    return b["Kategori"], b["Cukup Hari"] if b["Cukup Hari"] is not None else 0, b["Nama"].lower()
 
 
 def tabel(daftar, kolom):
@@ -196,71 +224,73 @@ def tabel(daftar, kolom):
     return df, {"Barang": st.column_config.TextColumn(pinned=True), "Perkiraan": RUPIAH, "Nilai stok": RUPIAH,
                 "Harga beli": RUPIAH, "Per minggu": st.column_config.NumberColumn(format="%.1f"),
                 "Terjual": st.column_config.NumberColumn(format="%.0f"),
-                "Cukup (hari)": st.column_config.NumberColumn(format="%.0f")}
+                "Cukup (hari)": st.column_config.NumberColumn(format="%.0f"),
+                "Perlu dibeli": st.column_config.NumberColumn(format="%d"),
+                "Catatan": st.column_config.TextColumn(width="medium")}
 
 
-kolom_beli = ["Nama", "Kategori", "Terjual", "Per Minggu", "Stok", "Cukup Hari", "Perlu", "Perkiraan Rp", "Catatan"]
+def tampil(daftar, kolom, nama_file):
+    df, cfg = tabel(daftar, kolom)
+    st.dataframe(df, hide_index=True, width="stretch", height=min(560, 38 + 35 * len(df)), column_config=cfg)
+    st.download_button(f"⬇️ Unduh daftar ini (CSV, {len(df)} barang)", df.to_csv(index=False).encode("utf-8"),
+                       file_name=f"{nama_file}_{cab}_{hari_ini:%Y-%m-%d}.csv", mime="text/csv", key=f"pd_unduh_{nama_file}")
 
 
-def urut(b):
-    return b["Kategori"], b["Cukup Hari"] if b["Cukup Hari"] is not None else 0, b["Nama"].lower()
+# urutan untuk belanja: nama, berapa dibeli, stoknya, lakunya; sisanya di kanan
+kolom_beli = ["Nama", "Perlu", "Stok", "Per Minggu", "Cukup Hari", "Perkiraan Rp", "Kategori", "Terjual", "Catatan"]
+daftar = {
+    "beli": sorted((b for b in baris if b["Status"] in (PD.BELI, PD.HABIS) and not b["Lewat Sales"]), key=urut),
+    "sales": sorted((b for b in baris if b["Lewat Sales"] and b["Status"] in (PD.BELI, PD.HABIS)),
+                    key=lambda b: (PD.MERK_SALES.search(b["Nama"]).group(1).lower(), b["Nama"].lower())),
+    "tertahan": sorted((b for b in baris if b["Status"] in (PD.BERLEBIH, PD.TIDAK_LAKU)), key=lambda b: -(b["Nilai Stok"] or 0)),
+    "cek": sorted((b for b in baris if b["Status"] == PD.CEK), key=lambda b: b["Nama"].lower()),
+}
+NAMA_DAFTAR = {"beli": "🛒 Perlu dibeli", "sales": "🤝 Dipesan lewat sales", "tertahan": "⏸️ Stok tertahan",
+               "cek": "🔍 Cek fisik"}
+pilih = st.segmented_control(
+    "Daftar", list(NAMA_DAFTAR), default="beli", key="pd_daftar", label_visibility="collapsed",
+    format_func=lambda k: f"{NAMA_DAFTAR[k]} ({len(daftar[k])})",
+) or "beli"
 
-
-beli = sorted((b for b in baris if b["Status"] in (PD.BELI, PD.HABIS) and not b["Lewat Sales"]), key=urut)
-if beli:
-    df, cfg = tabel(beli, kolom_beli)
-    st.dataframe(df, hide_index=True, width="stretch", column_config=cfg)
-    st.download_button(
-        "Unduh daftar belanja (CSV)", df.to_csv(index=False).encode("utf-8"), width="stretch",
-        file_name=f"perlu_dibeli_{cab}_{hari_ini:%Y-%m-%d}.csv", mime="text/csv", key="pd_unduh",
-    )
-else:
-    st.caption("Tidak ada barang yang perlu dibeli dari daftar ini.")
-if s["Habis"]:
-    st.caption(
-        f"{s['Habis']} barang stoknya 0 di Kasir Pintar padahal laku: bisa benar-benar habis, atau barang masuknya "
-        "belum dicatat. Cek raknya; kalau barangnya ada, catat barang masuk di Kasir Pintar."
-    )
-asing = PD.tidak_ada_di_export(barang, jual)
-if asing:
-    st.caption(f"{len(asing)} barang terjual tapi tidak ada di Export Barang (barang baru atau kodenya berubah): "
-               + ", ".join(asing[:8]) + (" …" if len(asing) > 8 else "") + ".")
-
-# ====================================================================== 4. lewat sales
-st.subheader("4 · Dipesan lewat sales")
-sales = sorted((b for b in baris if b["Lewat Sales"] and b["Status"] in (PD.BELI, PD.HABIS)),
-               key=lambda b: (PD.MERK_SALES.search(b["Nama"]).group(1).lower(), b["Nama"].lower()))
-if sales:
-    df, cfg = tabel(sales, kolom_beli)
-    st.dataframe(df, hide_index=True, width="stretch", column_config=cfg)
-    st.caption("Merk yang dipesan saat salesnya datang (Bamboe, Ajinomoto, Sajiku, Kobe, Sasa, Belibis, Koepoe). "
-               "Pesan sebanyak kolom Perlu dibeli, jangan mengikuti tawaran sales.")
-else:
-    st.caption("Tidak ada barang sales yang perlu dipesan.")
-
-# ====================================================================== 5. tertahan
-st.subheader("5 · Stok tertahan: jangan dibeli dulu")
-tertahan = sorted((b for b in baris if b["Status"] in (PD.BERLEBIH, PD.TIDAK_LAKU)), key=lambda b: -(b["Nilai Stok"] or 0))
-if tertahan:
-    df, cfg = tabel(tertahan, ["Nama", "Kategori", "Stok", "Per Minggu", "Harga Beli", "Nilai Stok", "Status", "Catatan"])
-    st.dataframe(df, hide_index=True, width="stretch", column_config=cfg)
-    st.caption(
-        f"Uang {rp(s['Tertahan Rp'])} tertahan di barang ini. Jangan dibeli lagi sampai stoknya turun; yang tidak "
-        "laku bisa dipromokan, dipajang lebih depan, atau diretur ke pemasok. Mengubahnya jadi uang mempercepat kas "
-        "cadangan. " + ("" if hari_data >= PD.HARI_MIN_STOK_MATI else
-                        f"Barang yang tidak laku sama sekali baru ditandai kalau laporannya minimal "
-                        f"{PD.HARI_MIN_STOK_MATI} hari; unggah 4 minggu laporan untuk melihatnya.")
-    )
-else:
-    st.caption("Tidak ada stok yang berlebih.")
-
-# ====================================================================== 6. cek fisik
-st.subheader("6 · Angka stok janggal: cek fisik")
-cek = sorted((b for b in baris if b["Status"] == PD.CEK), key=lambda b: b["Nama"].lower())
-if cek:
-    df, cfg = tabel(cek, ["Nama", "Kategori", "Stok", "Per Minggu", "Catatan"])
-    st.dataframe(df, hide_index=True, width="stretch", column_config=cfg)
-    st.caption("Angka stoknya tidak mungkin benar, jadi kebutuhannya tidak dihitung. Hitung raknya; stok opname "
-               "akhir bulan akan memperbaiki angkanya di Kasir Pintar.")
-else:
-    st.caption("Semua angka stok terlihat wajar.")
+with st.container(border=True):
+    if pilih == "beli":
+        if daftar["beli"]:
+            tampil(daftar["beli"], kolom_beli, "perlu_dibeli")
+        else:
+            st.caption("Tidak ada barang yang perlu dibeli dari daftar ini.")
+        if s["Habis"]:
+            st.caption(
+                f"{s['Habis']} barang stoknya 0 di Kasir Pintar padahal laku: bisa benar-benar habis, atau barang "
+                "masuknya belum dicatat. Cek raknya; kalau barangnya ada, catat barang masuk di Kasir Pintar."
+            )
+        asing = PD.tidak_ada_di_export(barang, jual)
+        if asing:
+            st.caption(f"{len(asing)} barang terjual tapi tidak ada di Export Barang (barang baru atau kodenya "
+                       "berubah): " + ", ".join(asing[:8]) + (" …" if len(asing) > 8 else "") + ".")
+    elif pilih == "sales":
+        st.caption("Merk yang dipesan saat salesnya datang (Bamboe, Ajinomoto, Sajiku, Kobe, Sasa, Belibis, Koepoe). "
+                   "Pesan sebanyak kolom Perlu dibeli, jangan mengikuti tawaran sales.")
+        if daftar["sales"]:
+            tampil(daftar["sales"], kolom_beli, "lewat_sales")
+        else:
+            st.caption("Tidak ada barang sales yang perlu dipesan.")
+    elif pilih == "tertahan":
+        st.caption(
+            f"Uang {rp(s['Tertahan Rp'])} tertahan di barang ini. Jangan dibeli lagi sampai stoknya turun; yang tidak "
+            "laku bisa dipromokan, dipajang lebih depan, atau diretur ke pemasok. "
+            + ("" if hari_data >= PD.HARI_MIN_STOK_MATI else
+               f"Barang yang tidak laku sama sekali baru ditandai kalau laporannya minimal {PD.HARI_MIN_STOK_MATI} "
+               "hari; unggah 4 minggu laporan untuk melihatnya.")
+        )
+        if daftar["tertahan"]:
+            tampil(daftar["tertahan"], ["Nama", "Kategori", "Stok", "Per Minggu", "Harga Beli", "Nilai Stok", "Status",
+                                        "Catatan"], "stok_tertahan")
+        else:
+            st.caption("Tidak ada stok yang berlebih.")
+    else:
+        st.caption("Angka stoknya tidak mungkin benar, jadi kebutuhannya tidak dihitung. Hitung raknya; stok opname "
+                   "akhir bulan akan memperbaiki angkanya di Kasir Pintar.")
+        if daftar["cek"]:
+            tampil(daftar["cek"], ["Nama", "Kategori", "Stok", "Per Minggu", "Catatan"], "cek_fisik")
+        else:
+            st.caption("Semua angka stok terlihat wajar.")

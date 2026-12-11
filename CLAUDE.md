@@ -39,7 +39,10 @@ Telegram notifications (`notif_telegram.py`) read the env vars `TELEGRAM_BOT_TOK
 
 `app.py` registers every page via `st.navigation()` pointing at `views/*.py`. Each view is a self-contained script (Streamlit's multipage model — Streamlit re-executes only the selected page top to bottom on each interaction, there's no shared router/class hierarchy). Read the docstring at the top of a view before changing it; most encode a non-obvious business rule (e.g. the cash-reconciliation formula in `laporan_transaksi_harian.py`, the login gate in `pengeluaran_operasional.py`).
 
-**Page layout is set only in `app.py`, and every page is `centered`.** Never call `st.set_page_config(layout=...)` inside a page. With two layout calls in one run, Streamlit's frontend sometimes drops one, and the page flips between wide and centered on clicks (Kartu Konsinyasi, 2026-11-13). To make one page wide, set the layout once per run in `app.py`, after `st.navigation()`, based on `pg.url_path`.
+**Page layout is set only in `app.py`, once per run, after `st.navigation()`.**
+- Pages listed in `HALAMAN_LEBAR` are wide; every other page is `centered`. Only Laporan Operasional is wide (2026-12-11): the owner opens it on a laptop, and its tables have 8–10 columns. Staff pages stay centered because staff use phones.
+- Never call `st.set_page_config(layout=...)` inside a page. With two layout calls in one run, Streamlit's frontend sometimes drops one, and the page flips between wide and centered on clicks (Kartu Konsinyasi, 2026-11-13).
+- After the change, a Playwright check at 1440 px showed widths stayed fixed (Laporan Operasional 1184 px, others 736 px) across sidebar switches and clicks.
 
 **Tables inside `st.tabs` can render as a 52 px sliver** on Streamlit 1.59.2, in either layout. This happens when a table is first created while its tab is hidden, as seen on the Kartu and Rekap tabs of Kartu Konsinyasi on 2026-11-13. A table first created while visible stays fine, even after its tab is hidden and shown again. The likely fix, not applied yet: `st.tabs(..., key=..., on_change="rerun")`, and render tables only `if tab.open`.
 
@@ -214,6 +217,13 @@ Owner-only tab inside the **Laporan Operasional** menu; the owner wanted one men
 - `views/laporan_operasional.py` checks the login, then shows a segmented control: "Biaya operasional" (its own content), "Laba Mingguan" or "Perlu Dibeli". For the last two it runs `laba_mingguan_tab.py` or `perlu_dibeli_tab.py` with `runpy.run_path` (`SKRIP_TAB`) and stops.
 - It is a segmented control, not `st.tabs`, so only the chosen tab runs: no Sheet reads or RAM for the others, and no 52 px tables in a hidden tab. The chosen tab is copied to a plain `session_state` key so it survives a page switch.
 - The tab scripts are not registered in `app.py`; they are not pages on their own.
+- **Layout, laptop first** (owner's request, 2026-12-11; checked with Playwright screenshots at 1440×900):
+  - The upload sits in an expander whose label shows how far data is saved. It is open only while there is no data or a file is in it.
+  - Period controls sit in one row. The default period is the last complete one (on Monday that is last week), not the running week.
+  - Four metric cards follow, all `height="stretch"`: Omzet and Laba bersih carry an 8-period bar sparkline (`chart_data`).
+  - Then Laba per cabang | Dipindahkan Senin (or the stock-opname value in the month view), Perubahan harga in full width, Penjualan tidak masuk laporan | Ke mana uangnya, and Barang.
+  - Sections are named, not numbered, so captions say "bagian Perubahan harga", not "bagian 3".
+  - The Biaya operasional tab: filters in one row, four cards, category chart sorted by size beside the branch chart and daily trend. The old "Dari Omset ke Laba Bersih" estimate (assumed 12,8% margin) is folded into an expander, because its numbers can differ a lot from the real laba in Laba Mingguan.
 
 The owner asked on 2026-12-11 why net profit is ±Rp31 juta a month while cash + bank at month-end is under Rp10 juta. The page answers per week (Monday–Sunday) or per month, per branch. The math lives in `laba_mingguan.py` (pure functions, tested).
 - **Weekly routine:** on Monday the owner downloads last week's Kasir Pintar transaction report, one file per branch, and uploads it here. After closing on Sunday and at month-end (the stock-opname night), the owner enters cash held + bank balance.
@@ -227,13 +237,13 @@ The owner asked on 2026-12-11 why net profit is ±Rp31 juta a month while cash +
   - The "Total Semua" footer row has no Timestamp and is dropped. Otherwise revenue doubles.
   - The same item twice in one receipt is a real sale and is kept. When two files cover the same day, the file with more rows for that day wins.
   - Today is never saved, because the day isn't finished.
-  - Only a per-branch, per-day summary (`KP Harian`) and price changes (`Riwayat Harga`) are stored in the Sheet. Per-product sales detail (section 7) is never stored.
+  - Only a per-branch, per-day summary (`KP Harian`) and price changes (`Riwayat Harga`) are stored in the Sheet. Per-product sales detail (the Barang section) is never stored.
   - Many files can be uploaded at once to fill in history. October–November 2026 for both branches is 18 files, ±0.2 s each to parse, and 3,238 `Riwayat Harga` rows. Doing it from a laptop keeps the RAM off Railway, since the local app writes to the same Sheet.
   - **RAM:** a week's report is ±3 MB per branch, and parsing it peaks at ±15 MB of Python heap.
     - Streamlit keeps an uploaded file in RAM until the user presses × or the browser session ends. So after Simpan, `hemat_memori.buang_unggahan` removes the files from Streamlit's upload manager at once, and the uploader gets a new key. It uses an internal Streamlit API (checked on 1.50 and 1.59.2) and silently does nothing if that API changes; re-check it after a Streamlit upgrade.
     - `olah_file` caches the parsed summaries (±0.4 MB per file, up to 30 files, so a bulk upload isn't re-parsed on every click). Simpan clears that cache.
-    - Section 7 keeps the per-product summary in `session_state.lm_rincian`, so it stays visible after saving until the browser tab closes. The Perlu Dibeli tab reuses it.
-- **Perubahan harga** (section 3; `riwayat_harga`, `harga_untuk_disimpan`, `perubahan_harga`, `harga_beli_beku`): the owner asked on 2026-12-11 whether a rice price rise from 79.000 to 80.000 on a Monday shows up as a price rise and extra capital.
+    - The Barang section keeps the per-product summary in `session_state.lm_rincian`, so it stays visible after saving until the browser tab closes. The Perlu Dibeli tab reuses it.
+- **Perubahan harga** (`riwayat_harga`, `harga_untuk_disimpan`, `perubahan_harga`, `harga_beli_beku`): the owner asked on 2026-12-11 whether a rice price rise from 79.000 to 80.000 on a Monday shows up as a price rise and extra capital.
   - Laba already followed such a rise, because modal is Kasir Pintar's harga beli at sale time. But `KP Harian` holds daily totals only, so the rise itself was invisible.
   - `Riwayat Harga` stores each product's harga beli and harga jual only when they change: one opening row per product, then a row whenever the day's price differs from its previous selling day.
     - The day's price is the one with the most quantity sold that day; on a tie, the one sold last. So a one-off price typed by a cashier is not a change.
@@ -256,10 +266,10 @@ The owner asked on 2026-12-11 why net profit is ±Rp31 juta a month while cash +
   - `KP Harian` (one row per branch per day), `Saldo Uang` and `Riwayat Harga` (±5,000 rows per branch per year) are not month-split. They are created on first save, written RAW and read as text, so `Tanggal` stays `YYYY-MM-DD` and barcodes stay text.
   - Simpan writes `Riwayat Harga` before `KP Harian`, so a retry after a failed save doesn't record prices twice.
   - Re-uploading a day or re-entering a balance appends a row, and the latest `Diunggah`/`Dicatat` wins (`kp_terbaru`, `saldo_per_tanggal`). Nothing is deleted or overwritten.
-- **Dipindahkan Senin** (section 4, week view only; `boleh_diambil`): the owner moves money out of the buying pool once a week, on Monday, not daily (2026-12-11).
+- **Dipindahkan Senin** (week view only; `boleh_diambil`): the owner moves money out of the buying pool once a week, on Monday, not daily (2026-12-11).
   - The pool is the daily setoran: cash and QRIS/debit after drawer spending. The owner keeps two pockets, usually in the bank because QRIS/debit (±Rp6,9 jt a day in November) already lands there.
   - Operasional pocket: the week's `Biaya Operasional` share. Salary, rent, electricity, wifi and bonuses are paid from it at month-end.
-  - Cadangan pocket: `PERSEN_CADANGAN` (50%) of laba bersih, minus the week's extra capital from rising harga beli (section 3), and never below 0.
+  - Cadangan pocket: `PERSEN_CADANGAN` (50%) of laba bersih, minus the week's extra capital from rising harga beli (Perubahan harga), and never below 0.
   - Why only 50%: laba is computed from Kasir Pintar sales, but ±Rp10 jt a month of sales after the evening report (counting starts 19.30, the store closes 20.00) never reaches the setoran, and stock growth doesn't show in laba. Raise it to ±70% once that money reaches the setoran and the reserve is ±Rp30 jt.
   - November 2026 margin split: operasional 48%, sortir 7%, drawer costs 4%, sales not in the setoran 12%, laba available as cash ±29%. Taking the whole margin leaves buying money short.
   - Week of 23–29 Nov 2026: Rp9,3 jt to operasional + Rp2,8 jt cadangan (50% × Rp7,5 jt − Rp978 rb for the egg price rise).
@@ -288,6 +298,10 @@ Owner-only tab in Laporan Operasional (2026-12-11). It answers "what to buy this
 - **Trust:**
   - Kasir Pintar stock is only reliable after a processed stock opname, and only if deliveries are recorded at both branches. SULFAT records about 300 a month; PIRANHA is unconfirmed.
   - The tab warns while no `Stok Opname Hasil` exists for the branch, and when the Export Barang is more than a day old.
+- **Layout:**
+  - The two uploaders sit side by side in a "Data" expander whose label shows each branch's sales range and export time. Settings sit in one row, followed by four cards.
+  - Only one list shows at a time, through a segmented control with counts: Perlu dibeli / Dipesan lewat sales / Stok tertahan / Cek fisik. Each list has its own CSV download.
+  - The shopping list's columns start with Barang, Perlu dibeli, Stok, Per minggu.
 - **Smoke test** (Nov 2026 sales + 10 Dec exports): SULFAT 98 products to buy (±Rp11,1 jt), PIRANHA 174 (±Rp8,7 jt). Beras tops both lists.
 
 ### Auth

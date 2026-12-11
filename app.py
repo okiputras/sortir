@@ -11,8 +11,9 @@ import streamlit as st
 
 import hemat_memori
 
-# Layout hanya diatur di sini, untuk semua halaman (lihat CLAUDE.md).
-st.set_page_config(page_title="Toko Sayur", page_icon="🥬", layout="centered")
+# Halaman yang dibuka owner di laptop dan berisi tabel 8–10 kolom: lebar.
+# Halaman staf tetap centered karena dipakai di HP.
+HALAMAN_LEBAR = {"laporan_operasional"}
 
 # Railway menagih RAM per menit; lihat hemat_memori.py.
 hemat_memori.lepas_memori()
@@ -40,4 +41,9 @@ pg = st.navigation(
         st.Page("views/update_harga.py", title="Update Harga (Olshopin)", icon="💰"),
     ]
 )
+# Layout hanya diatur di sini, sekali per run, sesudah st.navigation supaya
+# halamannya sudah diketahui (lihat CLAUDE.md: dua panggilan layout dalam satu
+# run membuat halaman berganti-ganti lebar/sempit).
+st.set_page_config(page_title="Toko Sayur", page_icon="🥬",
+                   layout="wide" if pg.url_path in HALAMAN_LEBAR else "centered")
 pg.run()
