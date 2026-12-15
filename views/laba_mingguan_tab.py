@@ -273,6 +273,9 @@ tambah_modal = s_harga["Tambah Modal"] if beli else 0.0
 ambil = LM.boleh_diambil(t, tambah_modal) if jenis == "Per minggu" else None
 harian = LM.selisih_laporan_harian(dari, sampai, cabang_list, kp, laci)
 tak_lapor = {c: sum(h["Selisih"] for h in harian if h["Cabang"] == c) for c in cabang_list}
+# hari dengan laporan hilang/dobel/salah cabang ikut di total, tapi bukan penjualan 19.30–20.00
+janggal = [h for h in harian if h["Catatan"]]
+tak_lapor_biasa = sum(h["Selisih"] for h in harian if not h["Catatan"])
 i_p = pilihan.index(p)
 sebelum = None
 if i_p + 1 < len(pilihan):
@@ -317,8 +320,11 @@ if ambil:
               delta=f"{ambil['Persen Margin']:.0f}% dari margin" if ambil["Persen Margin"] is not None else None,
               help="Operasional + cadangan; rinciannya di kotak Dipindahkan Senin di bawah.")
 else:
-    m4.metric("Tidak masuk laporan kasir", rp(sum(tak_lapor.values())), **setinggi, delta_color="off",
-              delta="penjualan tanpa laporan" if harian else None)
+    m4.metric("Penjualan 19.30–20.00", rp(tak_lapor_biasa), **setinggi, delta_color="off",
+              delta=(f"{len(janggal)} hari laporannya perlu dicek" if janggal else "sesudah laporan kasir")
+              if harian else None,
+              help="Penjualan Kasir Pintar sesudah kasir menghitung, diterima owner langsung. Hari yang laporannya "
+                   "hilang, dobel, atau salah cabang tidak ikut; daftarnya di bagian Penjualan sesudah laporan kasir.")
 
 # ====================================================================== air terjun laba
 # Owner bingung membedakan laba bersih dan kantong operasional (2026-12-15).
@@ -432,7 +438,8 @@ with kanan, st.container(border=True):
         a2.metric("Ke kantong cadangan", rp(ambil["Cadangan"]),
                   help=f"{LM.PERSEN_CADANGAN}% laba bersih, dikurangi kenaikan modal kalau harga beli naik.")
         st.markdown(
-            f"Setoran Laporan Harian **{rp(ambil['Setoran'])}** − dipindahkan **{rp(ambil['Jumlah'])}** "
+            f"Uang masuk **{rp(ambil['Uang Masuk'])}** (setoran Laporan Harian {rp(ambil['Setoran'])} + penjualan "
+            f"19.30–20.00 {rp(ambil['Penjualan Malam'])}) − dipindahkan **{rp(ambil['Jumlah'])}** "
             f"= **{rp(ambil['Untuk Belanja'])}** tetap untuk belanja."
             + (f" ({ambil['Persen Margin']:.0f}% dari margin.)" if ambil["Persen Margin"] is not None else "")
         )
@@ -449,10 +456,9 @@ with kanan, st.container(border=True):
                 "harga): membeli ulang barang yang sama butuh uang lebih banyak."
             )
         st.caption(
-            f"Cadangan baru {LM.PERSEN_CADANGAN}% laba bersih, karena penjualan sesudah laporan malam (±Rp2,3 jt "
-            "per minggu) belum masuk setoran dan kenaikan stok tidak terlihat di laba. Naikkan ke ±70% setelah "
-            "uang malam masuk setoran dan cadangan ±Rp30 jt. Uang belanja kurang di tengah minggu: pakai kantong "
-            "cadangan dulu, kantong operasional paling akhir."
+            f"Cadangan {LM.PERSEN_CADANGAN}% laba bersih; sisanya tetap di uang belanja sebagai bantalan, karena "
+            "kenaikan stok tidak terlihat di laba. Uang belanja kurang di tengah minggu: pakai kantong cadangan "
+            "dulu, kantong operasional paling akhir."
         )
     else:
         judul("📦 Nilai stok hasil stok opname")
@@ -561,19 +567,21 @@ with st.container(border=True):
 # ====================================================================== tidak dilaporkan | ke mana uangnya
 kiri, kanan = st.columns(2, gap="medium")
 with kiri, st.container(border=True):
-    judul("🧾 Penjualan yang tidak masuk laporan kasir")
+    judul("🧾 Penjualan sesudah laporan kasir (19.30–20.00)")
     if not harian:
         st.caption("Belum ada hari yang bisa dicek.")
     else:
         st.markdown(
             " · ".join(f"**{c}** {rp(v)}" for c, v in tak_lapor.items())
-            + f" · **total {rp(sum(tak_lapor.values()))}** penjualan Kasir Pintar tidak ada di laporan kasir mana pun."
+            + f" · **total {rp(sum(tak_lapor.values()))}** penjualan Kasir Pintar yang tidak ada di laporan kasir."
+            + (f" Tanpa hari yang perlu dicek: **{rp(tak_lapor_biasa)}**." if janggal else "")
         )
         st.caption(
-            "Biasanya penjualan sesudah kasir mulai menghitung (19.30) sampai tutup (20.00): uang tunainya tidak "
-            "tercatat di mana pun. Hari dengan selisih jutaan biasanya laporan yang tersimpan di tanggal atau cabang lain."
+            "Laporan Harian hanya mencatat uang yang keluar dari laci (penitip, tagihan yang dibayar karyawan) dan "
+            "dihitung mulai 19.30, padahal toko tutup 20.00. Penjualan sesudahnya diterima owner langsung dan sudah "
+            "ikut sebagai uang masuk di Dipindahkan Senin. Hari dengan selisih jutaan biasanya laporan yang hilang "
+            "atau tersimpan di tanggal atau cabang lain."
         )
-        janggal = [h for h in harian if h["Catatan"]]
         if janggal:
             st.warning("Hari yang perlu dicek:\n" + "\n".join(
                 f"- {h['Cabang']} {tg(h['Tanggal'])} {rp(h['Selisih'])} ({h['Catatan']})" for h in janggal))
@@ -597,7 +605,6 @@ with kanan, st.container(border=True):
             ("= Uang seharusnya bertambah, kalau stok tetap", j["Seharusnya"]),
             (f"Uang bertambah sebenarnya (saldo {tg(sampai)} − {tg(dari - timedelta(days=1))})", j["Aktual"]),
             ("= Terserap / tidak tercatat", j["Terserap"]),
-            ("   · penjualan tidak masuk laporan kasir", j["Tidak Dilaporkan"]),
         ]
         if j["Ada Transfer"]:
             pos.append(("   · stok bertambah (belanja dibayar − modal terjual − sortir)", j["Stok"]))

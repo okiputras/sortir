@@ -14,8 +14,8 @@ per minggu (Senin–Minggu) dan per bulan, dari dua sisi:
          − penyusutan peralatan − biaya kecil dari laci
          = laba bersih
   2. Uang: laba bersih dibandingkan dengan perubahan saldo tunai + rekening
-     yang owner isi. Selisihnya terserap ke stok, keluar tanpa catatan, atau
-     berasal dari penjualan yang tidak masuk laporan kasir (jembatan_uang).
+     yang owner isi. Selisihnya terserap ke stok atau keluar tanpa catatan
+     (jembatan_uang).
   3. Perubahan harga: tiap barang, kapan harga beli/jualnya berubah, dan
      dampaknya per minggu ke modal dan laba (riwayat_harga, perubahan_harga).
 
@@ -537,7 +537,12 @@ def jembatan_uang(total: dict, saldo_awal: float, saldo_akhir: float) -> dict:
         laba bersih − pribadi − peralatan + biaya yang dijatah tapi belum dibayar
           = uang seharusnya bertambah (kalau stok tetap dan semua penjualan dilaporkan)
         − uang bertambah sebenarnya (saldo akhir − saldo awal)
-          = terserap: stok bertambah + penjualan tidak masuk laporan + tidak tercatat
+          = terserap: stok bertambah + tidak tercatat
+
+    Penjualan sesudah laporan kasir (19.30–20.00) tidak dikurangkan di sini:
+    uangnya diterima owner langsung, jadi sudah ada di saldo (dipastikan owner
+    2026-12-15). Kalau suatu hari tidak sampai, kekurangannya muncul di "tidak
+    tercatat".
 
     Stok bertambah = belanja barang dibayar (laci selain biaya + transfer)
     − modal barang terjual − sortir. Hanya bisa dipisah kalau belanja transfer
@@ -549,12 +554,11 @@ def jembatan_uang(total: dict, saldo_awal: float, saldo_akhir: float) -> dict:
     ada_transfer = total["Belanja Transfer"] > 0
     stok = (total["Laci Keluar"] - total["Biaya Laci"] + total["Belanja Transfer"]
             - total["HPP"] - total["Sortir"]) if ada_transfer else None
-    tidak_dilaporkan = total["Tidak Dilaporkan"]
-    sisa = terserap - tidak_dilaporkan - (stok or 0.0)
+    sisa = terserap - (stok or 0.0)
     return {
         "Laba Bersih": total["Laba Bersih"], "Pribadi": total["Pribadi"], "Peralatan": total["Peralatan"],
         "Beda Waktu": beda_waktu, "Seharusnya": seharusnya, "Aktual": aktual, "Terserap": terserap,
-        "Stok": stok, "Tidak Dilaporkan": tidak_dilaporkan, "Sisa": sisa, "Ada Transfer": ada_transfer,
+        "Stok": stok, "Sisa": sisa, "Ada Transfer": ada_transfer,
     }
 
 
@@ -782,16 +786,20 @@ def harga_beli_beku(riwayat: dict, cabang: str, sampai: date, minggu: int = MING
 
 
 # ------------------------------------------------------------------ dipindahkan Senin
-# Owner memutar setoran harian (tunai + QRIS/debit) untuk belanja, lalu tiap
-# Senin memindahkan dua jatah ke kantong terpisah (keputusan 2026-12-11):
+# Owner memutar uang penjualan harian (tunai + QRIS/debit) untuk belanja, lalu
+# tiap Senin memindahkan dua jatah ke kantong terpisah (keputusan 2026-12-11):
 # operasional (gaji, sewa, listrik, wifi, bonus dibayar akhir bulan dari
-# kantong ini) dan cadangan/laba. Cadangan baru 50% laba bersih, karena laba
-# dihitung dari penjualan Kasir Pintar padahal ±Rp10 jt/bulan penjualan
-# sesudah laporan malam (19.30–20.00) belum masuk setoran, dan kenaikan stok
-# tidak terlihat di laba. Naikkan ke ±70% setelah uang malam masuk setoran dan
-# cadangan sudah ±Rp30 jt. November 2026: margin = operasional 48% + sortir 7%
-# + biaya laci 4% + penjualan tak sampai setoran 12% + laba uang ±29%.
-PERSEN_CADANGAN = 50
+# kantong ini) dan cadangan/laba.
+#
+# Cadangan 70% laba bersih sejak 2026-12-15 (sebelumnya 50%). Laporan Harian
+# hanya mencatat uang yang keluar dari laci (penitip, tagihan yang dibayar
+# karyawan), dan kasir mulai menghitung 19.30 padahal toko tutup 20.00.
+# Penjualan 19.30–20.00 (±Rp1,5–1,9 jt per minggu, Desember 2026) dulu dikira
+# tidak sampai ke owner, jadi cadangan ditahan 50%. Owner memastikan uang itu
+# ia terima, jadi uang masuk = penjualan Kasir Pintar − uang keluar dari laci,
+# dan cadangan naik 20 poin, kira-kira sebesar uang malam itu. 30% sisanya
+# tetap di uang belanja, karena kenaikan stok tidak terlihat di laba.
+PERSEN_CADANGAN = 70
 
 
 def boleh_diambil(total: dict, tambah_modal: float = 0.0, persen: float = PERSEN_CADANGAN) -> dict:
@@ -799,15 +807,21 @@ def boleh_diambil(total: dict, tambah_modal: float = 0.0, persen: float = PERSEN
     "Total"): jatah biaya operasional + persen × laba bersih. Kalau harga beli
     naik (perubahan_harga, tambah modal per minggu), cadangan dikurangi
     sebesar itu, karena membeli ulang barang yang sama butuh uang lebih
-    banyak. Cadangan tidak pernah minus: minggu rugi = tidak ada cadangan."""
+    banyak. Cadangan tidak pernah minus: minggu rugi = tidak ada cadangan.
+
+    Uang masuk = setoran Laporan Harian (Cash − uang keluar dari laci) +
+    penjualan sesudah kasir menghitung (Tidak Dilaporkan), yang diterima owner
+    langsung."""
     ops = total["Biaya Operasional"]
     naik = max(0.0, tambah_modal)
     cadangan = max(0.0, persen / 100 * total["Laba Bersih"] - naik)
     jumlah = ops + cadangan
     setoran = total["Dilaporkan"] - total["Laci Keluar"]
+    malam = total["Tidak Dilaporkan"]
     return {
         "Operasional": ops, "Cadangan": cadangan, "Jumlah": jumlah, "Kenaikan Modal": naik,
         "Laba Bersih": total["Laba Bersih"],
         "Persen Margin": jumlah / total["Laba Kotor"] * 100 if total["Laba Kotor"] > 0 else None,
-        "Setoran": setoran, "Untuk Belanja": setoran - jumlah,
+        "Setoran": setoran, "Penjualan Malam": malam, "Uang Masuk": setoran + malam,
+        "Untuk Belanja": setoran + malam - jumlah,
     }

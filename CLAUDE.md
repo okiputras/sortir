@@ -228,7 +228,7 @@ Owner-only tab inside the **Laporan Operasional** menu; the owner wanted one men
     - Labels and colors switch with `st.context.theme.type`: without it, labels drew black on the dark theme.
     - The text mark carries the same tooltip as the bars; otherwise hovering a label showed raw columns.
     - Width comes from `width="container"`, not `st.altair_chart(use_container_width=…)`, which differs between Streamlit 1.50 and 1.59.
-  - Then Laba per cabang | Dipindahkan Senin (or the stock-opname value in the month view), Perubahan harga in full width, Penjualan tidak masuk laporan | Ke mana uangnya, and Barang.
+  - Then Laba per cabang | Dipindahkan Senin (or the stock-opname value in the month view), Perubahan harga in full width, Penjualan sesudah laporan kasir | Ke mana uangnya, and Barang.
   - Sections are named, not numbered, so captions say "bagian Perubahan harga", not "bagian 3".
   - The Biaya operasional tab: filters in one row, four cards, category chart sorted by size beside the branch chart and daily trend. The old "Dari Omset ke Laba Bersih" estimate (assumed 12,8% margin) is folded into an expander, because its numbers can differ a lot from the real laba in Laba Mingguan.
 
@@ -266,20 +266,22 @@ The owner asked on 2026-12-11 why net profit is ±Rp31 juta a month while cash +
   - Everything depends on harga beli being updated in Kasir Pintar. If a supplier raises a price and Kasir Pintar isn't updated, modal stays at the old price and laba reads too high.
     - `harga_beli_beku` lists best sellers whose harga beli hasn't changed for 8 weeks; it returns None while history is shorter than that.
     - In Oct–Nov 2026, beras kiloan, beras lombok 5kg, beras lahap 25kg, bawang putih and kentang never changed, while beras lahap 5kg/10kg changed 2–3 times.
-- **Ke mana uangnya** (`jembatan_uang`): between two saved balances, `laba bersih − pribadi − peralatan ± timing of cost payments` is how much money should have grown. The gap with the real change is money absorbed into stock, sales missing from every cashier report, or money that left unrecorded. Stock can be separated out only when Belanja Barang (Transfer) is recorded.
-- **Penjualan tidak dilaporkan** (`selisih_laporan_harian`): Kasir Pintar revenue against the `Cash` in Laporan Harian, per day. `Cash` repeats on every row of a session, so it counts once per Session ID. The usual gap is sales after the evening report (Rp0–700 rb a day). A day short by Rp2 juta or more is flagged as a missing report or one saved under the wrong date or branch.
+- **Ke mana uangnya** (`jembatan_uang`): between two saved balances, `laba bersih − pribadi − peralatan ± timing of cost payments` is how much money should have grown. The gap with the real change is money absorbed into stock, or money that left unrecorded. Stock can be separated out only when Belanja Barang (Transfer) is recorded. Sales after the evening report are not part of the gap: the owner receives that money directly, so it is already in the balance.
+- **Penjualan sesudah laporan kasir** (`selisih_laporan_harian`): Kasir Pintar revenue against the `Cash` in Laporan Harian, per day. `Cash` repeats on every row of a session, so it counts once per Session ID.
+  - Laporan Harian exists to record money leaving the drawer (consignors, bills paid by staff). Cashiers count from 19.30 and the store closes at 20.00, so the usual gap is the sales in between (Rp0–700 rb a day, ±Rp10 jt a month). The owner confirmed on 2026-12-15 that this money reaches them directly; it is not lost.
+  - A day short by Rp2 juta or more is flagged as a missing report or one saved under the wrong date or branch. The card "Penjualan 19.30–20.00" leaves flagged days out (November 2026: Rp19,4 jt in total, Rp9,3 jt without the 3 flagged days).
 - **Stok opname:** the per-month view shows stock value from `Stok Opname Hasil` (seharusnya × harga beli), this month against last month. It covers only goods in stock-opname scope, about 40–45% of cost of goods sold. The first comparison is possible at the end of January 2027.
 - **Storage:**
   - `KP Harian` (one row per branch per day), `Saldo Uang` and `Riwayat Harga` (±5,000 rows per branch per year) are not month-split. They are created on first save, written RAW and read as text, so `Tanggal` stays `YYYY-MM-DD` and barcodes stay text.
   - Simpan writes `Riwayat Harga` before `KP Harian`, so a retry after a failed save doesn't record prices twice.
   - Re-uploading a day or re-entering a balance appends a row, and the latest `Diunggah`/`Dicatat` wins (`kp_terbaru`, `saldo_per_tanggal`). Nothing is deleted or overwritten.
 - **Dipindahkan Senin** (week view only; `boleh_diambil`): the owner moves money out of the buying pool once a week, on Monday, not daily (2026-12-11).
-  - The pool is the daily setoran: cash and QRIS/debit after drawer spending. The owner keeps two pockets, usually in the bank because QRIS/debit (±Rp6,9 jt a day in November) already lands there.
+  - The pool is the money coming in: the Laporan Harian setoran (cash and QRIS/debit after drawer spending) plus the 19.30–20.00 sales the owner receives directly. Together that is Kasir Pintar revenue minus drawer spending. The owner keeps two pockets, usually in the bank because QRIS/debit (±Rp6,9 jt a day in November) already lands there.
   - Operasional pocket: the week's `Biaya Operasional` share. Salary, rent, electricity, wifi and bonuses are paid from it at month-end.
-  - Cadangan pocket: `PERSEN_CADANGAN` (50%) of laba bersih, minus the week's extra capital from rising harga beli (Perubahan harga), and never below 0.
-  - Why only 50%: laba is computed from Kasir Pintar sales, but ±Rp10 jt a month of sales after the evening report (counting starts 19.30, the store closes 20.00) never reaches the setoran, and stock growth doesn't show in laba. Raise it to ±70% once that money reaches the setoran and the reserve is ±Rp30 jt.
-  - November 2026 margin split: operasional 48%, sortir 7%, drawer costs 4%, sales not in the setoran 12%, laba available as cash ±29%. Taking the whole margin leaves buying money short.
-  - Week of 23–29 Nov 2026: Rp9,3 jt to operasional + Rp2,8 jt cadangan (50% × Rp7,5 jt − Rp978 rb for the egg price rise).
+  - Cadangan pocket: `PERSEN_CADANGAN` (70%) of laba bersih, minus the week's extra capital from rising harga beli (Perubahan harga), and never below 0.
+  - Why 70%: it was 50% until 2026-12-15, because the 19.30–20.00 sales were thought not to reach the owner. The owner confirmed they do, so the share rose by 20 points, about the size of that money (±Rp1,5–1,9 jt a week). The other 30% stays in the buying money as a cushion, because stock growth doesn't show in laba.
+  - November 2026: laba bersih was ±40% of laba kotor (operasional 48%, sortir 7%, drawer costs 4%). Taking the whole margin leaves buying money short.
+  - Week of 7–13 Dec 2026: Rp8,3 jt to operasional + Rp2,8 jt cadangan (70% × Rp8,7 jt − Rp3,3 jt for price rises); Rp99,8 jt of Rp110,9 jt coming in stays for buying.
 
 ### Perlu Dibeli (`views/perlu_dibeli_tab.py`, `perlu_dibeli.py`)
 

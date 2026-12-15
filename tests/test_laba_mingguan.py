@@ -128,10 +128,11 @@ def test_rekap_dan_jembatan_cocok_dengan_catatan_kas():
     assert round(s["Biaya Operasional"]) == round(3_500_000 / 30)
     assert s["Tidak Dilaporkan"] == 200_000 and s["Pribadi"] == 1_000_000 and s["Biaya Dibayar"] == 500_000
     assert not t["Lengkap"]                            # PIRANHA belum diunggah
-    # Jembatan: uang seharusnya menurut catatan kas = dilaporkan − laci − semua Pengeluaran Operasional
-    kas = 9_800_000 - 3_000_000 - (500_000 + 1_000_000 + 6_000_000)
+    # Jembatan: uang seharusnya menurut catatan kas = penjualan Kasir Pintar (termasuk 19.30–20.00, diterima
+    # owner langsung) − laci − semua Pengeluaran Operasional
+    kas = 10_000_000 - 3_000_000 - (500_000 + 1_000_000 + 6_000_000)
     j = L.jembatan_uang(t, saldo_awal=50_000_000, saldo_akhir=50_000_000 + kas - 300_000)
-    assert round(j["Seharusnya"] - j["Stok"] - j["Tidak Dilaporkan"]) == kas
+    assert round(j["Seharusnya"] - j["Stok"]) == kas
     assert round(j["Sisa"]) == 300_000                 # yang keluar tanpa catatan
     assert round(j["Stok"]) == 2_800_000 + 6_000_000 - 8_800_000 - 180_000
 
@@ -262,16 +263,19 @@ def test_harga_beli_beku_hanya_kalau_riwayat_cukup_panjang():
     assert L.harga_beli_beku(r, "PIRANHA", date(2026, 11, 30)) is None
 
 
-def test_dipindahkan_senin_operasional_dan_separuh_laba():
+def test_dipindahkan_senin_operasional_dan_70_persen_laba():
     total = {"Biaya Operasional": 9_300_000, "Laba Bersih": 7_500_000, "Laba Kotor": 19_200_000,
-             "Dilaporkan": 155_000_000, "Laci Keluar": 50_000_000}
+             "Dilaporkan": 155_000_000, "Tidak Dilaporkan": 1_800_000, "Laci Keluar": 50_000_000}
     a = L.boleh_diambil(total)
-    assert a["Operasional"] == 9_300_000 and a["Cadangan"] == 3_750_000 and a["Jumlah"] == 13_050_000
-    assert round(a["Persen Margin"]) == 68 and a["Untuk Belanja"] == 105_000_000 - 13_050_000
+    assert a["Operasional"] == 9_300_000 and a["Cadangan"] == 5_250_000 and a["Jumlah"] == 14_550_000
+    assert round(a["Persen Margin"]) == 76
+    # penjualan 19.30–20.00 diterima owner langsung: ikut uang masuk
+    assert a["Setoran"] == 105_000_000 and a["Uang Masuk"] == 106_800_000
+    assert a["Untuk Belanja"] == 106_800_000 - 14_550_000
     # harga beli naik Rp978 rb per minggu: cadangan dikurangi sebesar itu
-    assert L.boleh_diambil(total, tambah_modal=978_000)["Cadangan"] == 3_750_000 - 978_000
+    assert L.boleh_diambil(total, tambah_modal=978_000)["Cadangan"] == 5_250_000 - 978_000
     # harga turun tidak menambah cadangan; minggu rugi = tanpa cadangan
-    assert L.boleh_diambil(total, tambah_modal=-500_000)["Cadangan"] == 3_750_000
+    assert L.boleh_diambil(total, tambah_modal=-500_000)["Cadangan"] == 5_250_000
     rugi = dict(total, **{"Laba Bersih": -1_000_000})
     assert L.boleh_diambil(rugi)["Cadangan"] == 0 and L.boleh_diambil(rugi)["Operasional"] == 9_300_000
 
