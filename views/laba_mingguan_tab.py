@@ -281,9 +281,13 @@ banding = sebelum is not None and t["Lengkap"] and sebelum["Lengkap"]
 
 
 def beda(kunci: str):
+    """Perubahan dari periode sebelumnya untuk delta st.metric. Streamlit hanya
+    membaca tanda minus ASCII "-" di depan teks sebagai turun (panah ke bawah,
+    merah); minus tipografi "−" dari persen() terbaca naik dan hijau."""
     if not banding or not sebelum[kunci]:
         return None
-    return f"{persen((t[kunci] / sebelum[kunci] - 1) * 100)} vs {'minggu' if jenis == 'Per minggu' else 'bulan'} lalu"
+    teks = persen((t[kunci] / sebelum[kunci] - 1) * 100).replace("−", "-")
+    return f"{teks} vs {'minggu' if jenis == 'Per minggu' else 'bulan'} lalu"
 
 
 # 8 periode terakhir sampai periode yang dipilih, untuk tabel tren dan grafik mini di kartu
@@ -306,7 +310,7 @@ m2.metric("Laba kotor", rp(t["Laba Kotor"]), **setinggi, delta_color="off",
 m3.metric("Laba bersih", rp(t["Laba Bersih"]), **setinggi,
           **({"chart_data": [x["Laba bersih"] for x in tren], **mini} if mini else {}),
           delta=(f"{t['Laba Bersih'] / t['Omzet'] * 100:.1f}% dari omzet".replace(".", ",") if t["Omzet"] else None),
-          delta_color="normal" if t["Laba Bersih"] >= 0 else "inverse")
+          delta_color="normal")
 if ambil:
     m4.metric("Dipindahkan Senin", rp(ambil["Jumlah"]), **setinggi, delta_color="off",
               delta=f"{ambil['Persen Margin']:.0f}% dari margin" if ambil["Persen Margin"] is not None else None,
