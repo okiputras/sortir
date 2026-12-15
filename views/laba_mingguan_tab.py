@@ -35,6 +35,7 @@ from __future__ import annotations
 from datetime import date, datetime, timedelta
 from zoneinfo import ZoneInfo
 
+import altair as alt
 import pandas as pd
 import streamlit as st
 
@@ -318,6 +319,73 @@ if ambil:
 else:
     m4.metric("Tidak masuk laporan kasir", rp(sum(tak_lapor.values())), **setinggi, delta_color="off",
               delta="penjualan tanpa laporan" if harian else None)
+
+# ====================================================================== air terjun laba
+# Owner bingung membedakan laba bersih dan kantong operasional (2026-12-15).
+# Dimulai dari laba kotor, bukan omzet: dengan omzet Rp169 jt di sumbu yang
+# sama, batang Rp1–8 jt yang ditanyakan jadi terlalu kecil dibaca. Warna
+# mengikuti peran (palet dataviz, slot 1–2 + abu netral): biru = laba, oranye =
+# dipindahkan Senin ke kantong, abu = biaya lain. Label angka pakai warna teks,
+# yang di tema gelap harus terang (st.context.theme ada di 1.50 dan 1.59.2;
+# tanpa ini angka tampil hitam di atas latar gelap).
+WARNA_AIR = {"Laba": "#2a78d6", "Dipindahkan ke kantong": "#eb6834", "Biaya lain": "#9a9890"}
+WARNA_AIR_GELAP = {"Laba": "#3987e5", "Dipindahkan ke kantong": "#d95926", "Biaya lain": "#8a8984"}
+
+
+def air_terjun(t: dict, ambil, gelap: bool = False) -> alt.Chart:
+    warna = WARNA_AIR_GELAP if gelap else WARNA_AIR
+    lain = t["Sortir"] + t["Biaya Laci"] + t["Penyusutan"]
+    langkah = [
+        ("Laba kotor", t["Laba Kotor"], "Laba", "Penjualan dikurangi modal barang yang terjual."),
+        ("Ke kantong\noperasional", -t["Biaya Operasional"], "Dipindahkan ke kantong",
+         "Tagihan toko: gaji, sewa, listrik, plastik, dll. Dipindahkan Senin, dibayar akhir bulan."),
+        ("Sortir, laci,\npenyusutan", -lain, "Biaya lain",
+         "Barang terbuang, biaya kecil dari laci, dan cicilan peralatan (1/48 per bulan)."),
+        ("Laba bersih", t["Laba Bersih"], "Laba", "Untung Anda setelah semua tagihan."),
+    ]
+    if ambil:
+        langkah += [
+            ("Ke kantong\ncadangan", -ambil["Cadangan"], "Dipindahkan ke kantong",
+             f"{LM.PERSEN_CADANGAN}% laba bersih dikurangi kenaikan modal. Dipindahkan Senin."),
+            ("Tetap di\nuang belanja", t["Laba Bersih"] - ambil["Cadangan"], "Laba",
+             "Sisa laba bersih: modal tambahan karena harga beli naik, dan bantalan belanja."),
+        ]
+    baris, level = [], 0.0
+    for nama, nilai, jenis_, ket in langkah:
+        dari, ke = (0.0, nilai) if jenis_ == "Laba" else (level, level + nilai)
+        level = ke
+        baris.append({"Langkah": nama, "Dari": dari, "Ke": ke, "Atas": max(dari, ke), "Jenis": jenis_,
+                      "Label": (rp(nilai) if nilai >= 0 or jenis_ == "Laba" else "−" + rp(-nilai)),
+                      "Nilai": rp(nilai), "Keterangan": ket})
+    df_air = pd.DataFrame(baris)
+    x = alt.X("Langkah:N", sort=None, title=None,
+              scale=alt.Scale(paddingInner=0.35, paddingOuter=0.2),
+              axis=alt.Axis(labelAngle=0, labelExpr="split(datum.label, '\\n')", labelPadding=8,
+                            labelFontSize=12, ticks=False, domain=False))
+    tip = [alt.Tooltip("Langkah:N", title="Langkah"), alt.Tooltip("Nilai:N", title="Nilai"),
+           alt.Tooltip("Keterangan:N", title="Artinya")]
+    batang = alt.Chart(df_air).mark_bar(cornerRadius=4).encode(
+        x=x,
+        y=alt.Y("Dari:Q", title=None, axis=alt.Axis(labelExpr="format(datum.value / 1e6, '.0f') + ' jt'",
+                                                   tickCount=5, domain=False, ticks=False)),
+        y2="Ke:Q",
+        color=alt.Color("Jenis:N", title=None, legend=alt.Legend(orient="top", direction="horizontal"),
+                        scale=alt.Scale(domain=list(warna), range=list(warna.values()))),
+        tooltip=tip,
+    )
+    angka = alt.Chart(df_air).mark_text(dy=-9, fontSize=13, fontWeight=600,
+                                        color="#fafafa" if gelap else "#0b0b0b").encode(
+        x=x, y=alt.Y("Atas:Q"), text="Label:N", tooltip=tip)   # tanpa ini angka menampilkan kolom mentah
+    return (batang + angka).properties(height=300, width="container")
+
+
+with st.container(border=True):
+    judul("🌊 Ke mana laba kotor minggu ini" if ambil else "🌊 Ke mana laba kotor periode ini",
+          f"Omzet {rp(t['Omzet'])} − modal barang yang terjual {rp(t['HPP'])} = laba kotor {rp(t['Laba Kotor'])}. "
+          "Laba kotor dibagi tiga: tagihan toko (kantong operasional), barang terbuang dan biaya kecil, dan laba "
+          "bersih Anda." + (" Dari laba bersih, sebagian dipindahkan ke kantong cadangan; sisanya tetap di uang "
+                            "belanja." if ambil else ""))
+    st.altair_chart(air_terjun(t, ambil, gelap=getattr(st.context.theme, "type", None) == "dark"))
 
 # ====================================================================== laba | dipindahkan Senin
 kiri, kanan = st.columns([3, 2], gap="medium")

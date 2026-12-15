@@ -221,6 +221,13 @@ Owner-only tab inside the **Laporan Operasional** menu; the owner wanted one men
   - The upload sits in an expander whose label shows how far data is saved. It is open only while there is no data or a file is in it.
   - Period controls sit in one row. The default period is the last complete one (on Monday that is last week), not the running week.
   - Four metric cards follow, all `height="stretch"`: Omzet and Laba bersih carry an 8-period bar sparkline (`chart_data`).
+  - A waterfall card follows the cards (`air_terjun`, Altair, added 2026-12-15 because the owner confused laba bersih with the operasional pocket).
+    - Steps: laba kotor → − kantong operasional → − sortir/laci/penyusutan → laba bersih → − kantong cadangan → what stays in the buying money. The last two appear in the week view only.
+    - It starts at laba kotor, not omzet; the Rp169 jt omzet would flatten the Rp1–8 jt bars. Omzet − modal is a sentence above the chart instead.
+    - Colors follow role: blue = laba, orange = moved to a pocket, gray = other costs.
+    - Labels and colors switch with `st.context.theme.type`: without it, labels drew black on the dark theme.
+    - The text mark carries the same tooltip as the bars; otherwise hovering a label showed raw columns.
+    - Width comes from `width="container"`, not `st.altair_chart(use_container_width=…)`, which differs between Streamlit 1.50 and 1.59.
   - Then Laba per cabang | Dipindahkan Senin (or the stock-opname value in the month view), Perubahan harga in full width, Penjualan tidak masuk laporan | Ke mana uangnya, and Barang.
   - Sections are named, not numbered, so captions say "bagian Perubahan harga", not "bagian 3".
   - The Biaya operasional tab: filters in one row, four cards, category chart sorted by size beside the branch chart and daily trend. The old "Dari Omset ke Laba Bersih" estimate (assumed 12,8% margin) is folded into an expander, because its numbers can differ a lot from the real laba in Laba Mingguan.
