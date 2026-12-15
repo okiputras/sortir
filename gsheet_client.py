@@ -861,7 +861,9 @@ KP_HARIAN_HEADER = [
     "Sortir Form", "Sortir Modal", "File", "Diunggah",
 ]
 SALDO_SHEET = "Saldo Uang"
-SALDO_HEADER = ["Tanggal", "Tunai", "Rekening", "Catatan", "Dicatat"]
+# Cadangan = saldo kantong tabungan (bagian dari Rekening), ditambah 2026-12-15
+# untuk bagian Bisa ditabung; kolom baru selalu di ujung (_pastikan_header).
+SALDO_HEADER = ["Tanggal", "Tunai", "Rekening", "Catatan", "Dicatat", "Cadangan"]
 # Harga beli & jual tiap barang, hanya saat berubah (laba_mingguan.riwayat_harga).
 # ±55 baris per cabang per minggu; Kode ditulis RAW supaya barcode tetap teks.
 RIWAYAT_HARGA_SHEET = "Riwayat Harga"
@@ -884,6 +886,8 @@ def _tambah_tab_teks(title: str, header: list[str], rows: list[dict]) -> None:
         ws = get_spreadsheet().add_worksheet(title=title, rows=500, cols=len(header))
         ws.update([header], "A1")
         _worksheets.clear()
+    else:
+        _pastikan_header(ws, header)
     ws.append_rows([[r.get(c, "") for c in header] for r in rows], value_input_option="RAW")
 
 

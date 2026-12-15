@@ -280,6 +280,58 @@ def test_dipindahkan_senin_operasional_dan_70_persen_laba():
     assert L.boleh_diambil(rugi)["Cadangan"] == 0 and L.boleh_diambil(rugi)["Operasional"] == 9_300_000
 
 
+def test_bisa_ditabung_tetap_ditulis_kalau_minus():
+    t = L.tabungan([
+        {"Laba Bersih": 8_700_000, "Tambah Modal": 3_300_000, "Pribadi": 0, "Peralatan": 0},
+        # harga beli turun tidak menambah; uang pribadi lebih besar dari yang bisa ditabung
+        {"Laba Bersih": 9_500_000, "Tambah Modal": -1_300_000, "Pribadi": 25_200_000, "Peralatan": 0},
+        # minggu rugi: bisa ditabung minus, tidak dibatasi 0
+        {"Laba Bersih": -1_000_000, "Tambah Modal": 0, "Pribadi": 0, "Peralatan": 4_160_000},
+    ])
+    assert round(t[0]["Bisa Ditabung"]) == 2_790_000 and t[0]["Sisa"] == t[0]["Bisa Ditabung"]
+    assert t[1]["Kenaikan Modal"] == 0 and round(t[1]["Bisa Ditabung"]) == 6_650_000
+    assert round(t[1]["Sisa"]) == 6_650_000 - 25_200_000
+    assert round(t[2]["Bisa Ditabung"]) == -700_000 and round(t[2]["Sisa"]) == -4_860_000
+    assert round(t[2]["Dijumlah"]) == 2_790_000 + 6_650_000 - 25_200_000 - 700_000 - 4_160_000
+    # kantong cadangan yang dipindahkan Senin tetap tidak pernah minus
+    assert L.boleh_diambil({"Biaya Operasional": 0, "Laba Bersih": -1_000_000, "Laba Kotor": 0, "Dilaporkan": 0,
+                            "Tidak Dilaporkan": 0, "Laci Keluar": 0})["Cadangan"] == 0
+
+
+def test_perkiraan_laba_per_cabang_per_hari():
+    rk = {"SULFAT": {"Hari KP": list(range(13)), "Laba Bersih": 2_600_000},
+          "PIRANHA": {"Hari KP": list(range(10)), "Laba Bersih": 1_000_000}}
+    assert L.perkiraan_laba(rk, ["SULFAT", "PIRANHA"], 31) == 2_600_000 / 13 * 31 + 1_000_000 / 10 * 31
+    assert L.perkiraan_laba({"SULFAT": {"Hari KP": [], "Laba Bersih": 0.0}}, ["SULFAT"], 31) is None
+
+
+def test_saldo_kantong_cadangan_dibanding_seharusnya():
+    # saldo per tutup toko hari Minggu (13/12 dan 20/12)
+    rows = [
+        {"Tanggal": "2026-12-13", "Tunai": "5000000", "Rekening": "20000000", "Cadangan": "",
+         "Dicatat": "2026-12-13 21:00:00"},
+        # isian cadangan saja tidak menimpa tunai + rekening tanggal yang sama
+        {"Tanggal": "2026-12-13", "Tunai": "", "Rekening": "", "Cadangan": "0", "Dicatat": "2026-12-13 21:05:00"},
+        {"Tanggal": "2026-12-20", "Tunai": "4000000", "Rekening": "22000000", "Cadangan": "2500000",
+         "Dicatat": "2026-12-20 21:00:00"},
+    ]
+    assert L.saldo_per_tanggal(rows) == {"2026-12-13": 25_000_000, "2026-12-20": 26_000_000}
+    cad = L.saldo_cadangan(rows)
+    assert cad == {"2026-12-13": 0, "2026-12-20": 2_500_000}
+    minggu = [{"Sampai": date(2026, 12, 13), "Bisa Ditabung": 2_790_000},
+              {"Sampai": date(2026, 12, 20), "Bisa Ditabung": 3_000_000}]
+    keluar = L.keluar_tabungan([ops("2026-12-13", "SULFAT", "Pribadi", 1_000_000, "x"),
+                                ops("2026-12-16", "SULFAT", "Pribadi", 500_000, "y"),
+                                ops("2026-12-16", "SULFAT", "Plastik", 900_000)])
+    assert [k[2] for k in keluar] == [1_000_000, 500_000]
+    b = L.banding_cadangan(cad, minggu, keluar)
+    # 7–13 Des dipindahkan Senin 14/12: sesudah saldo pertama, ikut. 14–20 Des baru dipindahkan Senin 21/12,
+    # sesudah saldo terakhir. Uang pribadi 13/12 sudah ada di saldo 13/12, jadi tidak dihitung lagi.
+    assert b["Masuk"] == 2_790_000 and b["Keluar"] == 500_000 and b["Seharusnya"] == 2_290_000
+    assert b["Selisih"] == 210_000
+    assert L.banding_cadangan({}, minggu, keluar) is None
+
+
 if __name__ == "__main__":
     lulus = 0
     for nama, fn in list(globals().items()):

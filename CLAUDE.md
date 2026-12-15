@@ -222,13 +222,13 @@ Owner-only tab inside the **Laporan Operasional** menu; the owner wanted one men
   - Period controls sit in one row. The default period is the last complete one (on Monday that is last week), not the running week.
   - Four metric cards follow, all `height="stretch"`: Omzet and Laba bersih carry an 8-period bar sparkline (`chart_data`).
   - A waterfall card follows the cards (`air_terjun`, Altair, added 2026-12-15 because the owner confused laba bersih with the operasional pocket).
-    - Steps: laba kotor → − kantong operasional → − sortir/laci/penyusutan → laba bersih → − kantong cadangan → what stays in the buying money. The last two appear in the week view only.
+    - Steps: laba kotor → − kantong operasional → − sortir/laci/penyusutan → laba bersih → − kantong tabungan → what stays in the buying money. The last two appear in the week view only.
     - It starts at laba kotor, not omzet; the Rp169 jt omzet would flatten the Rp1–8 jt bars. Omzet − modal is a sentence above the chart instead.
     - Colors follow role: blue = laba, orange = moved to a pocket, gray = other costs.
     - Labels and colors switch with `st.context.theme.type`: without it, labels drew black on the dark theme.
     - The text mark carries the same tooltip as the bars; otherwise hovering a label showed raw columns.
     - Width comes from `width="container"`, not `st.altair_chart(use_container_width=…)`, which differs between Streamlit 1.50 and 1.59.
-  - Then Laba per cabang | Dipindahkan Senin (or the stock-opname value in the month view), Perubahan harga in full width, Penjualan sesudah laporan kasir | Ke mana uangnya, and Barang.
+  - Then Laba per cabang | Dipindahkan Senin (or the stock-opname value in the month view), Bisa ditabung in full width, Perubahan harga in full width, Penjualan sesudah laporan kasir | Ke mana uangnya, and Barang.
   - Sections are named, not numbered, so captions say "bagian Perubahan harga", not "bagian 3".
   - The Biaya operasional tab: filters in one row, four cards, category chart sorted by size beside the branch chart and daily trend. The old "Dari Omset ke Laba Bersih" estimate (assumed 12,8% margin) is folded into an expander, because its numbers can differ a lot from the real laba in Laba Mingguan.
 
@@ -270,6 +270,12 @@ The owner asked on 2026-12-11 why net profit is ±Rp31 juta a month while cash +
 - **Penjualan sesudah laporan kasir** (`selisih_laporan_harian`): Kasir Pintar revenue against the `Cash` in Laporan Harian, per day. `Cash` repeats on every row of a session, so it counts once per Session ID.
   - Laporan Harian exists to record money leaving the drawer (consignors, bills paid by staff). Cashiers count from 19.30 and the store closes at 20.00, so the usual gap is the sales in between (Rp0–700 rb a day, ±Rp10 jt a month). The owner confirmed on 2026-12-15 that this money reaches them directly; it is not lost.
   - A day short by Rp2 juta or more is flagged as a missing report or one saved under the wrong date or branch. The card "Penjualan 19.30–20.00" leaves flagged days out (November 2026: Rp19,4 jt in total, Rp9,3 jt without the 3 flagged days).
+- **Bisa ditabung** (`bisa_ditabung`, `tabungan`, `perkiraan_laba`, `banding_cadangan`): the owner asked on 2026-12-15 for what they can save each week or month, with minus written as minus, and a projection against what actually happened.
+  - Bisa ditabung = `PERSEN_CADANGAN` × laba bersih − kenaikan modal: the tabungan pocket before the floor at 0 that `boleh_diambil` applies. Pribadi and Peralatan paid in the period (Pengeluaran Operasional, by payment date) are subtracted as money that left the shop, even though they are not costs. What's left is summed from the first Kasir Pintar day (1 Oct 2026).
+  - Oct 2026 – 13 Dec 2026: bisa ditabung ±Rp52 jt, pribadi Rp33,2 jt (emas, istri, mama) and peralatan Rp11,4 jt, so ±Rp7,3 jt is left. The week of 26 Oct is −Rp18,6 jt.
+  - Week and month totals differ a little (Rp7,3 vs Rp8,5 jt), because kenaikan modal compares the start and end of each period; the help text says so.
+  - The month still running (month of the last uploaded day) shows what happened so far, a projection to month-end (each branch's laba bersih per uploaded day × days in the month; pribadi/peralatan only as spent), and last month. A running period also gets a pale dashed bar for the projection in the chart.
+  - Actual: the owner enters the tabungan pocket balance on Sunday nights in the saldo form (`Saldo Uang` column `Cadangan`, added 2026-12-15 at the end). The comparison starts at the first entry, because before December savings were not kept apart. Should-be = first balance + bisa ditabung of each week moved after it (the Monday after the week ends) − pribadi/peralatan after it, up to the last entry. Fields left empty are saved blank, not 0, so a cadangan-only entry doesn't overwrite that date's cash + bank (`_isian_terbaru`).
 - **Stok opname:** the per-month view shows stock value from `Stok Opname Hasil` (seharusnya × harga beli), this month against last month. It covers only goods in stock-opname scope, about 40–45% of cost of goods sold. The first comparison is possible at the end of January 2027.
 - **Storage:**
   - `KP Harian` (one row per branch per day), `Saldo Uang` and `Riwayat Harga` (±5,000 rows per branch per year) are not month-split. They are created on first save, written RAW and read as text, so `Tanggal` stays `YYYY-MM-DD` and barcodes stay text.
@@ -277,11 +283,11 @@ The owner asked on 2026-12-11 why net profit is ±Rp31 juta a month while cash +
   - Re-uploading a day or re-entering a balance appends a row, and the latest `Diunggah`/`Dicatat` wins (`kp_terbaru`, `saldo_per_tanggal`). Nothing is deleted or overwritten.
 - **Dipindahkan Senin** (week view only; `boleh_diambil`): the owner moves money out of the buying pool once a week, on Monday, not daily (2026-12-11).
   - The pool is the money coming in: the Laporan Harian setoran (cash and QRIS/debit after drawer spending) plus the 19.30–20.00 sales the owner receives directly. Together that is Kasir Pintar revenue minus drawer spending. The owner keeps two pockets, usually in the bank because QRIS/debit (±Rp6,9 jt a day in November) already lands there.
-  - Operasional pocket: the week's `Biaya Operasional` share. Salary, rent, electricity, wifi and bonuses are paid from it at month-end.
-  - Cadangan pocket: `PERSEN_CADANGAN` (70%) of laba bersih, minus the week's extra capital from rising harga beli (Perubahan harga), and never below 0.
+  - Operasional pocket: the week's `Biaya Operasional` share. Salary, rent, electricity, wifi and bonuses are paid from it at month-end. The owner once thought salary came out of the saved laba bersih (2026-12-15), so the waterfall caption and the Dipindahkan Senin box both say "Gaji, sewa, listrik akhir bulan dibayar dari kantong operasional, bukan dari laba bersih." (`GAJI_DARI_OPERASIONAL`).
+  - Tabungan pocket ("kantong tabungan" on the page; "kantong cadangan" until 2026-12-15, renamed because the owner uses "cadangan" for the cushion that stays in the buying money; the code still says `Cadangan` / `PERSEN_CADANGAN`): `PERSEN_CADANGAN` (70%) of laba bersih, minus the week's extra capital from rising harga beli (Perubahan harga), and never below 0.
   - Why 70%: it was 50% until 2026-12-15, because the 19.30–20.00 sales were thought not to reach the owner. The owner confirmed they do, so the share rose by 20 points, about the size of that money (±Rp1,5–1,9 jt a week). The other 30% stays in the buying money as a cushion, because stock growth doesn't show in laba.
   - November 2026: laba bersih was ±40% of laba kotor (operasional 48%, sortir 7%, drawer costs 4%). Taking the whole margin leaves buying money short.
-  - Week of 7–13 Dec 2026: Rp8,3 jt to operasional + Rp2,8 jt cadangan (70% × Rp8,7 jt − Rp3,3 jt for price rises); Rp99,8 jt of Rp110,9 jt coming in stays for buying.
+  - Week of 7–13 Dec 2026: Rp8,3 jt to operasional + Rp2,8 jt tabungan (70% × Rp8,7 jt − Rp3,3 jt for price rises); Rp99,8 jt of Rp110,9 jt coming in stays for buying.
 
 ### Perlu Dibeli (`views/perlu_dibeli_tab.py`, `perlu_dibeli.py`)
 

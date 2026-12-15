@@ -521,14 +521,29 @@ def selisih_laporan_harian(dari: date, sampai: date, cabang_list: list, kp: dict
 
 
 # ------------------------------------------------------------------ saldo & jembatan uang
-def saldo_per_tanggal(saldo_rows: list) -> dict:
-    """{tanggal: tunai + rekening}; isian ulang tanggal yang sama menggantikan."""
+def _isian_terbaru(saldo_rows: list, kolom: tuple) -> dict:
+    """{tanggal: baris terbaru} dari baris yang salah satu `kolom`-nya diisi.
+    Baris yang hanya berisi saldo kantong cadangan tidak menimpa tunai +
+    rekening tanggal itu, dan sebaliknya."""
     terakhir = {}
     for r in saldo_rows:
         t = str(r.get("Tanggal", ""))[:10]
-        if t and (t not in terakhir or str(r.get("Dicatat", "")) >= str(terakhir[t].get("Dicatat", ""))):
+        if not t or all(str(r.get(k, "")).strip() == "" for k in kolom):
+            continue
+        if t not in terakhir or str(r.get("Dicatat", "")) >= str(terakhir[t].get("Dicatat", "")):
             terakhir[t] = r
-    return {t: rp(r.get("Tunai")) + rp(r.get("Rekening")) for t, r in terakhir.items()}
+    return terakhir
+
+
+def saldo_per_tanggal(saldo_rows: list) -> dict:
+    """{tanggal: tunai + rekening}; isian ulang tanggal yang sama menggantikan."""
+    return {t: rp(r.get("Tunai")) + rp(r.get("Rekening"))
+            for t, r in _isian_terbaru(saldo_rows, ("Tunai", "Rekening")).items()}
+
+
+def saldo_cadangan(saldo_rows: list) -> dict:
+    """{tanggal: saldo kantong cadangan}, dari isian yang kolom Cadangan-nya diisi."""
+    return {t: rp(r.get("Cadangan")) for t, r in _isian_terbaru(saldo_rows, ("Cadangan",)).items()}
 
 
 def jembatan_uang(total: dict, saldo_awal: float, saldo_akhir: float) -> dict:
@@ -789,7 +804,9 @@ def harga_beli_beku(riwayat: dict, cabang: str, sampai: date, minggu: int = MING
 # Owner memutar uang penjualan harian (tunai + QRIS/debit) untuk belanja, lalu
 # tiap Senin memindahkan dua jatah ke kantong terpisah (keputusan 2026-12-11):
 # operasional (gaji, sewa, listrik, wifi, bonus dibayar akhir bulan dari
-# kantong ini) dan cadangan/laba.
+# kantong ini) dan tabungan/laba. Di halaman namanya "kantong tabungan" sejak
+# 2026-12-15 (sebelumnya "kantong cadangan"; owner memakai kata cadangan untuk
+# bantalan). Di kode tetap bernama Cadangan / PERSEN_CADANGAN.
 #
 # Cadangan 70% laba bersih sejak 2026-12-15 (sebelumnya 50%). Laporan Harian
 # hanya mencatat uang yang keluar dari laci (penitip, tagihan yang dibayar
@@ -814,7 +831,7 @@ def boleh_diambil(total: dict, tambah_modal: float = 0.0, persen: float = PERSEN
     langsung."""
     ops = total["Biaya Operasional"]
     naik = max(0.0, tambah_modal)
-    cadangan = max(0.0, persen / 100 * total["Laba Bersih"] - naik)
+    cadangan = max(0.0, bisa_ditabung(total, tambah_modal, persen))
     jumlah = ops + cadangan
     setoran = total["Dilaporkan"] - total["Laci Keluar"]
     malam = total["Tidak Dilaporkan"]
@@ -825,3 +842,76 @@ def boleh_diambil(total: dict, tambah_modal: float = 0.0, persen: float = PERSEN
         "Setoran": setoran, "Penjualan Malam": malam, "Uang Masuk": setoran + malam,
         "Untuk Belanja": setoran + malam - jumlah,
     }
+
+
+# ------------------------------------------------------------------ bisa ditabung
+# Permintaan owner 2026-12-15: angka yang bisa ditabung tiap minggu/bulan,
+# tetap ditulis kalau minus, dan perkiraan dibanding yang benar-benar terjadi.
+# Bisa ditabung = jatah kantong cadangan sebelum dibatasi 0. Uang pribadi dan
+# peralatan dikurangkan sebagai "keluar": uangnya tidak lagi ada di toko,
+# walaupun bukan biaya (emas tetap tabungan, hanya di luar toko).
+def bisa_ditabung(total: dict, tambah_modal: float = 0.0, persen: float = PERSEN_CADANGAN) -> float:
+    """persen × laba bersih − kenaikan modal; minus kalau laba bersih minus
+    atau harga beli naik lebih besar dari jatah cadangan. Harga beli turun
+    tidak menambah (sama dengan boleh_diambil)."""
+    return persen / 100 * total["Laba Bersih"] - max(0.0, tambah_modal)
+
+
+def tabungan(periode: list, persen: float = PERSEN_CADANGAN) -> list:
+    """Per periode (urut waktu; tiap baris berisi Laba Bersih, Tambah Modal,
+    Pribadi, Peralatan): bisa ditabung, yang keluar, sisa, dan jumlah sisa
+    sejak periode pertama. Tidak ada yang dibatasi 0."""
+    hasil, jumlah = [], 0.0
+    for p in periode:
+        bisa = bisa_ditabung(p, p["Tambah Modal"], persen)
+        keluar = p["Pribadi"] + p["Peralatan"]
+        jumlah += bisa - keluar
+        hasil.append({**p, "Kenaikan Modal": max(0.0, p["Tambah Modal"]), "Bisa Ditabung": bisa,
+                      "Keluar": keluar, "Sisa": bisa - keluar, "Dijumlah": jumlah})
+    return hasil
+
+
+def perkiraan_laba(rk: dict, cabang_list: list, hari_periode: int) -> Optional[float]:
+    """Laba bersih sampai akhir periode yang masih berjalan: laba bersih per
+    hari tiap cabang (hari yang laporannya sudah diunggah) × jumlah hari
+    periode. None kalau belum ada hari yang diunggah."""
+    total, ada = 0.0, False
+    for c in cabang_list:
+        n = len(rk[c]["Hari KP"])
+        if n:
+            total += rk[c]["Laba Bersih"] / n * hari_periode
+            ada = True
+    return total if ada else None
+
+
+def keluar_tabungan(ops_rows: list) -> list:
+    """[(tanggal, kategori, nominal, keterangan)] uang pribadi dan peralatan
+    dari Pengeluaran Operasional, urut tanggal."""
+    hasil = []
+    for r in ops_rows:
+        kat = str(r.get("Kategori", "")).strip()
+        d = tgl(r.get("Tanggal"))
+        if kat in (PRIBADI, PERALATAN) and d:
+            hasil.append((d, kat, rp(r.get("Nominal")), str(r.get("Keterangan", "")).strip()))
+    return sorted(hasil, key=lambda x: x[0])
+
+
+def banding_cadangan(aktual: dict, minggu: list, keluar: list) -> Optional[dict]:
+    """Saldo kantong cadangan yang diisi owner dibanding yang seharusnya.
+
+    Dihitung dari saldo cadangan pertama, karena sebelum kantong itu ada
+    tabungan tidak dipisah. Seharusnya = saldo pertama + bisa ditabung tiap
+    minggu yang dipindahkan sesudahnya (Senin sesudah minggunya berakhir) −
+    uang pribadi dan peralatan sesudahnya, sampai tanggal saldo terakhir.
+    Saldo diisi per tutup toko, jadi sudah termasuk yang dipindahkan dan
+    diambil hari itu. `minggu`: [{"Sampai": date, "Bisa Ditabung": float}];
+    `keluar`: keluar_tabungan."""
+    if not aktual:
+        return None
+    tgl_ada = sorted(aktual)
+    a, z = date.fromisoformat(tgl_ada[0]), date.fromisoformat(tgl_ada[-1])
+    masuk = sum(m["Bisa Ditabung"] for m in minggu if a < m["Sampai"] + timedelta(days=1) <= z)
+    out = sum(k[2] for k in keluar if a < k[0] <= z)
+    seharusnya = aktual[tgl_ada[0]] + masuk - out
+    return {"Dari": a, "Sampai": z, "Awal": aktual[tgl_ada[0]], "Masuk": masuk, "Keluar": out,
+            "Seharusnya": seharusnya, "Aktual": aktual[tgl_ada[-1]], "Selisih": aktual[tgl_ada[-1]] - seharusnya}
