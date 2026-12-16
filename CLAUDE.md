@@ -208,6 +208,9 @@ The owner set the category list on 2026-12-11, and the Sheet's August–December
   - `Pribadi`: owner and household money.
   - `Belanja Barang (Transfer)`: paying suppliers by bank transfer.
   - Laporan Operasional and `laporan_bulanan.beban_bulanan` leave them out of totals. Any new reader of Pengeluaran Operasional must filter with `masuk_laba` too.
+- **`Rumah Tangga` is a cost** (added 2026-12-16, owner's choice). It is the owner's fixed household money, ±Rp8 jt a month, recorded as Pribadi before ("istri" Oct, "mama" Nov). Counting it as an operating cost puts its weekly share in the kantong operasional every Monday, and laba bersih becomes profit after household money.
+  - The running month uses last complete month's amount, not the 3-month average (`jatah_biaya_harian`; September was never recorded).
+  - Laba Mingguan warns when that month has no Rumah Tangga row (`rumah_tangga_belum_dicatat`, from October 2026).
 - **"Semua cabang (dibagi rata)"** splits each line evenly (`bagi_rata`; the rounding remainder goes to the first branch). It saves one session per branch, so editing or deleting one branch's share never touches the other.
 - **Gaji Karyawan goes in the branch where the person works.** August–November 2026 salaries were recorded in one branch at once (a row ≥ Rp10 juta, `GAJI_SEKALIGUS`). Per-branch profit for those months can't be read, and Laba Mingguan warns about it; the all-branch total is right.
 

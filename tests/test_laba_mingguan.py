@@ -113,6 +113,25 @@ def test_jatah_biaya_bulan_berjalan_pakai_rata_rata_lalu_aktual():
     assert o["gaji_sekaligus"] == {"2026-10", "2026-11"}
 
 
+def test_uang_rumah_tangga_ikut_biaya_operasional_dengan_angka_bulan_lalu():
+    rows = [ops("2026-09-30", "SULFAT", "Gaji Karyawan", 9000000), ops("2026-10-31", "SULFAT", "Gaji Karyawan", 12000000),
+            ops("2026-11-30", "SULFAT", "Gaji Karyawan", 18000000),
+            ops("2026-10-30", "SULFAT", L.RUMAH_TANGGA, 8000000, "istri"),
+            ops("2026-11-30", "SULFAT", L.RUMAH_TANGGA, 8000000, "mama")]
+    o = L.ringkas_operasional(rows)
+    assert L.masuk_laba(L.RUMAH_TANGGA) and L.RUMAH_TANGGA in L.KATEGORI_SEMUA
+    # November sudah lewat: gaji + rumah tangga asli
+    n, _ = L.jatah_biaya_harian(o, "SULFAT", date(2026, 11, 24), date(2026, 12, 16))
+    assert round(n) == round(26000000 / 30)
+    # Desember berjalan: gaji rata-rata Sep–Nov (13 jt) + rumah tangga November (8 jt), bukan rata-rata (5,3 jt)
+    n, _ = L.jatah_biaya_harian(o, "SULFAT", date(2026, 12, 8), date(2026, 12, 16))
+    assert round(n) == round(21000000 / 31)
+    assert L.rumah_tangga_belum_dicatat(o, date(2026, 12, 7), date(2026, 12, 13), date(2026, 12, 16)) == []
+    # Januari berjalan, Desember belum dicatat: diingatkan. September (sebelum dicatat) tidak.
+    assert L.rumah_tangga_belum_dicatat(o, date(2027, 1, 4), date(2027, 1, 10), date(2027, 1, 12)) == ["2026-12"]
+    assert L.rumah_tangga_belum_dicatat(o, date(2026, 9, 1), date(2026, 9, 30), date(2026, 12, 16)) == []
+
+
 def test_rekap_dan_jembatan_cocok_dengan_catatan_kas():
     hari_ini = date(2026, 12, 11)
     kp = {("SULFAT", "2026-11-24"): {"Omzet": 10_000_000, "HPP": 8_800_000, "Struk": 400, "Omzet HB Kosong": 0,

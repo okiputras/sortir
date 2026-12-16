@@ -37,8 +37,13 @@ from typing import Optional
 import stok_opname as SO
 
 # ------------------------------------------------------------------ kategori
+# Rumah Tangga (2026-12-16): uang kebutuhan rumah tangga owner, tetap ±Rp8 jt
+# sebulan (Okt "istri", Nov "mama", dulu dicatat Pribadi). Pilihan owner:
+# dihitung sebagai biaya operasional, jadi jatahnya ikut dipindahkan tiap Senin
+# ke kantong operasional dan laba bersih = laba sesudah uang rumah tangga.
+RUMAH_TANGGA = "Rumah Tangga"
 KATEGORI_BIAYA = [
-    "Gaji Karyawan", "Tenaga Harian", "Sewa", "Listrik", "PDAM", "Internet",
+    "Gaji Karyawan", RUMAH_TANGGA, "Tenaga Harian", "Sewa", "Listrik", "PDAM", "Internet",
     "Plastik & Kemasan", "Perlengkapan Toko", "Bensin & Transport", "Sistem & Aplikasi",
     "Perawatan & Servis", "Sampah & Iuran", "Amal", "Lainnya",
 ]
@@ -351,6 +356,7 @@ def ringkas_operasional(ops_rows: list) -> dict:
     """Pengeluaran Operasional dipilah: biaya per (cabang, bulan), semua
     pembayaran per (cabang, tanggal, kategori), dan daftar peralatan."""
     biaya = defaultdict(float)
+    rumah = defaultdict(float)
     bayar = defaultdict(lambda: defaultdict(float))
     alat = []
     gaji_sekaligus = set()
@@ -366,11 +372,13 @@ def ringkas_operasional(ops_rows: list) -> dict:
         bayar[(cab, d.isoformat())][kat] += n
         if kat == PERALATAN:
             alat.append((cab, d, n))
+        elif kat == RUMAH_TANGGA:
+            rumah[(cab, _bulan(d))] += n
         elif masuk_laba(kat):
             biaya[(cab, _bulan(d))] += n
             if kat == "Gaji Karyawan" and n >= GAJI_SEKALIGUS:
                 gaji_sekaligus.add(_bulan(d))
-    return {"biaya": dict(biaya), "bayar": bayar, "alat": alat,
+    return {"biaya": dict(biaya), "rumah_tangga": dict(rumah), "bayar": bayar, "alat": alat,
             "gaji_sekaligus": gaji_sekaligus, "bulan_ada": bulan_ada}
 
 
@@ -401,7 +409,23 @@ def jatah_biaya_harian(ops: dict, cabang: str, d: date, hari_ini: date, n: int =
     harinya."""
     acuan, ket = bulan_acuan(ops, d, hari_ini, n)
     per_bulan = sum(ops["biaya"].get((cabang, b), 0.0) for b in acuan) / len(acuan)
+    # uang rumah tangga jumlahnya tetap: bulan berjalan memakai bulan lengkap
+    # terakhir, bukan rata-rata (September belum pernah dicatat)
+    per_bulan += ops.get("rumah_tangga", {}).get((cabang, acuan[0]), 0.0)
     return per_bulan / _hari_dalam_bulan(_bulan(d)), ket
+
+
+# Uang rumah tangga mulai dicatat Oktober 2026; bulan sebelumnya tidak diingatkan.
+RUMAH_TANGGA_SEJAK = "2026-10"
+
+
+def rumah_tangga_belum_dicatat(ops: dict, dari: date, sampai: date, hari_ini: date) -> list:
+    """Bulan yang uang rumah tangganya dipakai untuk periode ini (bulan itu
+    sendiri kalau sudah lewat, bulan lengkap terakhir kalau masih berjalan),
+    tapi belum ada barisnya di cabang mana pun."""
+    perlu = {bulan_acuan(ops, d, hari_ini)[0][0] for d in daftar_hari(dari, sampai)}
+    ada = {b for (_, b), n in ops.get("rumah_tangga", {}).items() if n > 0}
+    return sorted(b for b in perlu if b >= RUMAH_TANGGA_SEJAK and b not in ada)
 
 
 def penyusutan_harian(ops: dict, cabang: str, d: date) -> float:

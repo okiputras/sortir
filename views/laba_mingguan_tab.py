@@ -55,7 +55,8 @@ BULAN = ["Januari", "Februari", "Maret", "April", "Mei", "Juni", "Juli", "Agustu
 JAM_TUTUP_MINIMAL = "19:30"
 # Owner sempat mengira gaji akhir bulan diambil dari laba bersih yang disisihkan
 # (2026-12-15); jatah gajinya sudah dipotong tiap Senin sebelum laba bersih.
-GAJI_DARI_OPERASIONAL = "Gaji, sewa, listrik akhir bulan dibayar dari kantong operasional, bukan dari laba bersih."
+GAJI_DARI_OPERASIONAL = ("Gaji, sewa, listrik, dan uang rumah tangga akhir bulan dibayar dari kantong operasional, "
+                         "bukan dari laba bersih.")
 
 
 def rp(v: float) -> str:
@@ -279,6 +280,13 @@ if t["Gaji Sekaligus"]:
         + " tercatat sekaligus di satu cabang, jadi **laba per cabang belum bisa dibaca** (total tetap benar). "
         "Catat gaji di cabang tempat orangnya bekerja."
     )
+rt_kosong = LM.rumah_tangga_belum_dicatat(ops, dari, sampai, hari_ini)
+if rt_kosong:
+    catatan_atas.append(
+        "Uang rumah tangga " + ", ".join(f"{BULAN[int(m[5:]) - 1]} {m[:4]}" for m in rt_kosong)
+        + " belum dicatat, jadi biaya operasional dan kantong operasional terhitung terlalu kecil. Catat di "
+        f"Pengeluaran Operasional dengan kategori **{LM.RUMAH_TANGGA}**."
+    )
 if t["Omzet HB Kosong"] > 0.005 * t["Omzet"]:
     catatan_atas.append(
         f"Penjualan {rp(t['Omzet HB Kosong'])} harga belinya kosong di Kasir Pintar, jadi seluruhnya terhitung "
@@ -366,7 +374,8 @@ def air_terjun(t: dict, ambil, gelap: bool = False) -> alt.Chart:
     langkah = [
         ("Laba kotor", t["Laba Kotor"], "Laba", "Penjualan dikurangi modal barang yang terjual."),
         ("Ke kantong\noperasional", -t["Biaya Operasional"], "Dipindahkan ke kantong",
-         "Tagihan toko: gaji, sewa, listrik, plastik, dll. Dipindahkan Senin, dibayar akhir bulan."),
+         "Tagihan toko dan uang rumah tangga: gaji, sewa, listrik, plastik, dll. Dipindahkan Senin, dibayar "
+         "akhir bulan."),
         ("Sortir, laci,\npenyusutan", -lain, "Biaya lain",
          "Barang terbuang, biaya kecil dari laci, dan cicilan peralatan (1/48 per bulan)."),
         ("Laba bersih", t["Laba Bersih"], "Laba", "Untung Anda setelah semua tagihan."),
@@ -443,7 +452,8 @@ with kiri, st.container(border=True):
     sumber = sorted({s for c in cabang_list for s in rk[c]["Sumber Biaya"]})
     st.caption(
         "Modal barang = harga beli di Kasir Pintar saat terjual; sortir dinilai dengan harga beli yang sama. "
-        "Biaya operasional = biaya sebulan dibagi jumlah hari (" + "; ".join(sumber) + "). Pribadi, peralatan, "
+        "Biaya operasional = biaya sebulan dibagi jumlah hari (" + "; ".join(sumber) + "), termasuk uang rumah "
+        "tangga (bulan berjalan memakai angka bulan lalu). Pribadi, peralatan, "
         "dan belanja transfer bukan biaya; peralatan dibebankan 1/48 per bulan."
     )
     if len(tren) > 1:
@@ -456,7 +466,8 @@ with kanan, st.container(border=True):
         judul("📅 Dipindahkan Senin", "Dari uang belanja ke dua kantong, sekali seminggu untuk minggu yang lalu.")
         a1, a2 = st.columns(2)
         a1.metric("Ke kantong operasional", rp(ambil["Operasional"]),
-                  help="Jatah gaji, sewa, listrik, wifi, dan bonus untuk minggu ini. Dibayar akhir bulan dari kantong ini.")
+                  help="Jatah gaji, sewa, listrik, wifi, bonus, dan uang rumah tangga untuk minggu ini. Dibayar akhir "
+                       "bulan dari kantong ini.")
         a2.metric("Ke kantong tabungan", rp(ambil["Cadangan"]),
                   help=f"{LM.PERSEN_CADANGAN}% laba bersih, dikurangi kenaikan modal kalau harga beli naik.")
         st.markdown(f"💡 {GAJI_DARI_OPERASIONAL}")
