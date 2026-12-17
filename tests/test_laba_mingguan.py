@@ -351,6 +351,34 @@ def test_saldo_kantong_cadangan_dibanding_seharusnya():
     assert L.banding_cadangan({}, minggu, keluar) is None
 
 
+
+def test_tabungan_per_bulan_minggu_1_2_3():
+    # minggu yang melewati dua bulan ikut bulan yang kebagian hari lebih banyak (bulan hari Kamisnya)
+    assert L.minggu_ke(date(2026, 11, 30)) == ("2026-12", 1)
+    assert L.minggu_ke(date(2026, 12, 28)) == ("2026-12", 5)
+    assert L.minggu_ke(date(2026, 10, 26)) == ("2026-10", 5)
+    assert L.minggu_ke(date(2026, 11, 2)) == ("2026-11", 1)
+    assert L.minggu_ke(date(2026, 9, 28)) == ("2026-10", 1)
+    assert len(L.minggu_bulan("2026-11")) == 4 and len(L.minggu_bulan("2026-12")) == 5
+    assert L.minggu_bulan("2026-12")[0] == date(2026, 11, 30)
+    minggu = L.tabungan([
+        {"Dari": date(2026, 10, 26), "Laba Bersih": 10_000_000, "Tambah Modal": 0, "Pribadi": 16_800_000,
+         "Peralatan": 0},
+        {"Dari": date(2026, 11, 2), "Laba Bersih": 5_000_000, "Tambah Modal": 500_000, "Pribadi": 0, "Peralatan": 0},
+        {"Dari": date(2026, 11, 9), "Laba Bersih": 4_000_000, "Tambah Modal": 0, "Pribadi": 0, "Peralatan": 0,
+         "Lengkap": False},
+        {"Dari": date(2026, 11, 30), "Laba Bersih": 8_000_000, "Tambah Modal": 3_600_000, "Pribadi": 0,
+         "Peralatan": 0},
+    ])
+    b = L.tabungan_per_bulan(minggu)
+    assert [x["Bulan"] for x in b] == ["2026-12", "2026-11", "2026-10"]
+    des, nov, okt = b
+    assert round(des["Minggu"][1]) == 2_000_000 and round(des["Total"]) == 2_000_000
+    assert round(nov["Minggu"][1]) == 3_000_000 and round(nov["Minggu"][2]) == 2_800_000
+    assert round(nov["Total"]) == 5_800_000 and nov["Lengkap"][2] is False
+    assert round(okt["Minggu"][5]) == 7_000_000 and round(okt["Sisa"]) == 7_000_000 - 16_800_000
+
+
 if __name__ == "__main__":
     lulus = 0
     for nama, fn in list(globals().items()):

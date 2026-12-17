@@ -939,3 +939,42 @@ def banding_cadangan(aktual: dict, minggu: list, keluar: list) -> Optional[dict]
     seharusnya = aktual[tgl_ada[0]] + masuk - out
     return {"Dari": a, "Sampai": z, "Awal": aktual[tgl_ada[0]], "Masuk": masuk, "Keluar": out,
             "Seharusnya": seharusnya, "Aktual": aktual[tgl_ada[-1]], "Selisih": aktual[tgl_ada[-1]] - seharusnya}
+
+
+def minggu_ke(senin_: date) -> tuple:
+    """(bulan "YYYY-MM", minggu ke-) untuk minggu Senin–Minggu. Minggu yang
+    melewati dua bulan ikut bulan yang kebagian 4 hari atau lebih, yaitu
+    bulan hari Kamisnya (seperti penomoran minggu ISO): Minggu 1 Desember
+    2026 = 30 Nov – 6 Des, Minggu 1 November 2026 = 2–8 Nov."""
+    kamis = senin_ + timedelta(days=3)
+    return f"{kamis:%Y-%m}", (kamis.day - 1) // 7 + 1
+
+
+def minggu_bulan(bulan: str) -> list:
+    """Senin tiap minggu yang ikut bulan itu menurut minggu_ke, urut (4 atau 5)."""
+    y, m = map(int, bulan.split("-"))
+    d = date(y, m, 1)
+    kamis = d + timedelta(days=(3 - d.weekday()) % 7)
+    hasil = []
+    while kamis.month == m:
+        hasil.append(kamis - timedelta(days=3))
+        kamis += timedelta(days=7)
+    return hasil
+
+
+def tabungan_per_bulan(mingguan: list) -> list:
+    """Baris tabungan() per minggu (berisi "Dari" = Senin) dikelompokkan per
+    bulan: bisa ditabung tiap minggu ke-, totalnya, uang pribadi & peralatan,
+    dan sisanya. Bulan terbaru dulu. Permintaan owner 2026-12-17: "total yang
+    bisa ditabung dari minggu 1, 2, 3"."""
+    per = {}
+    for w in mingguan:
+        bulan, ke = minggu_ke(w["Dari"])
+        b = per.setdefault(bulan, {"Bulan": bulan, "Minggu": {}, "Lengkap": {}, "Total": 0.0, "Keluar": 0.0})
+        b["Minggu"][ke] = w["Bisa Ditabung"]
+        b["Lengkap"][ke] = w.get("Lengkap", True)
+        b["Total"] += w["Bisa Ditabung"]
+        b["Keluar"] += w["Keluar"]
+    for b in per.values():
+        b["Sisa"] = b["Total"] - b["Keluar"]
+    return [per[k] for k in sorted(per, reverse=True)]

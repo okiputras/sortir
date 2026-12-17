@@ -583,15 +583,48 @@ if akhir_jalan >= hari_ini:
             {"Pos": "= Sisa", **{k: rp(v[1] - v[2]) for k, v in kolom.items()}},
         ]
 
-# Saldo kantong tabungan yang diisi owner, dibanding seharusnya (per minggu, karena dipindahkan tiap Senin).
+# Semua minggu yang ada datanya, untuk tabel minggu 1, 2, 3 per bulan dan
+# perbandingan kantong tabungan (dipindahkan tiap Senin). Di tampilan per
+# minggu rekap/modal_naik-nya sudah tersimpan dari periode di atas.
+mingguan_rows = []
+for s_ in sorted({LM.senin(d) for d in tanggal_kp}):
+    e_ = s_ + timedelta(days=6)
+    r_ = rekap(s_, e_)["Total"]
+    mingguan_rows.append({"Dari": s_, "Sampai": e_, "Laba Bersih": r_["Laba Bersih"],
+                          "Tambah Modal": modal_naik(s_, e_), "Pribadi": r_["Pribadi"],
+                          "Peralatan": r_["Peralatan"], "Lengkap": r_["Lengkap"]})
+mingguan_tab = LM.tabungan(mingguan_rows)
+
+# Saldo kantong tabungan yang diisi owner, dibanding seharusnya.
 cadangan_isi = LM.saldo_cadangan(data["saldo"])
-cek_cadangan = None
-if cadangan_isi:
-    mingguan = []
-    for s_ in sorted({LM.senin(d) for d in tanggal_kp}):
-        e_ = s_ + timedelta(days=6)
-        mingguan.append({"Sampai": e_, "Bisa Ditabung": LM.bisa_ditabung(rekap(s_, e_)["Total"], modal_naik(s_, e_))})
-    cek_cadangan = LM.banding_cadangan(cadangan_isi, mingguan, keluar_semua)
+cek_cadangan = LM.banding_cadangan(cadangan_isi, mingguan_tab, keluar_semua) if cadangan_isi else None
+
+
+def tabel_minggu_bulan() -> pd.DataFrame:
+    """Satu baris per bulan: bisa ditabung minggu 1, 2, 3, … dan totalnya.
+    Minggu yang belum selesai ditulis "belum", yang sudah lewat tapi belum
+    diunggah "belum diunggah"."""
+    baris = []
+    per_bulan = LM.tabungan_per_bulan(mingguan_tab)
+    maks = max(len(LM.minggu_bulan(b["Bulan"])) for b in per_bulan)
+    for b in per_bulan:
+        y, m = map(int, b["Bulan"].split("-"))
+        senin_bulan = LM.minggu_bulan(b["Bulan"])
+        berjalan = senin_bulan[-1] + timedelta(days=6) >= hari_ini
+        row = {"Bulan": f"{BULAN[m - 1]} {y}" + (" (berjalan)" if berjalan else "")}
+        for k in range(1, maks + 1):
+            if k in b["Minggu"]:
+                isi = rp(b["Minggu"][k]) + ("" if b["Lengkap"][k] else "*")
+            elif k <= len(senin_bulan):
+                isi = "belum" if senin_bulan[k - 1] + timedelta(days=6) >= hari_ini else "belum diunggah"
+            else:
+                isi = ""
+            row[f"Minggu {k}"] = isi
+        row["Total"] = rp(b["Total"]) + (" sejauh ini" if berjalan else "")
+        row["Pribadi & peralatan"] = rp(-b["Keluar"])
+        row["Sisa"] = rp(b["Sisa"])
+        baris.append(row)
+    return pd.DataFrame(baris)
 
 
 def grafik_tabungan(baris: list, gelap: bool = False) -> alt.Chart:
@@ -665,6 +698,14 @@ with st.container(border=True):
                    "Sebelum Desember tabungan belum dipisah ke kantong, jadi uangnya ikut terpakai belanja/stok. "
                    "Per minggu dan per bulan bisa beda sedikit: kenaikan modal dibandingkan awal dan akhir "
                    "periodenya masing-masing.")
+    st.markdown("**Bisa ditabung per minggu, dijumlah per bulan**")
+    st.dataframe(tabel_minggu_bulan(), hide_index=True, width="stretch",
+                 column_config={"Bulan": st.column_config.TextColumn(pinned=True)})
+    st.caption(
+        "Minggu = Senin–Minggu, sama dengan yang dipindahkan tiap Senin. Minggu yang melewati dua bulan ikut bulan "
+        "yang kebagian hari lebih banyak (Minggu 1 Desember = 30/11–6/12). * laporan minggu itu belum lengkap. "
+        "Tampilan Per bulan menghitung tanggal 1 sampai akhir bulan, jadi totalnya bisa beda sedikit."
+    )
     if ini["Perkiraan"] is not None:
         st.caption(f"⏳ {satuan.capitalize()} ini masih berjalan: kalau sisa harinya sama, bisa ditabung "
                    f"±{rp(ini['Perkiraan'])} sampai {tg(ini['Sampai'])}.")
