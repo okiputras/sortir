@@ -20,7 +20,7 @@ from sales_upload import normalize_name, parse_transaksi
 
 JAKARTA = ZoneInfo("Asia/Jakarta")
 
-DEFAULT_MARGIN_PCT = 12.8  # dari analisis data riil Kasir Pintar April 2026
+DEFAULT_MARGIN_PCT = 11.0  # pilihan owner 2026-12-22 (dulu 12,8% dari data Kasir Pintar April 2026)
 
 st.title("📉 Laporan Sortir")
 
@@ -545,7 +545,7 @@ margin_pct = st.number_input(
     max_value=100.0,
     value=DEFAULT_MARGIN_PCT,
     step=0.1,
-    help="Default dari analisis data transaksi Kasir Pintar April 2026 (~12.8%). Sesuaikan kalau kamu punya angka margin aktual yang lebih baru.",
+    help="Default 11% (pilihan owner, Des 2026). Sesuaikan kalau kamu punya angka margin aktual yang lebih baru.",
 )
 
 if laporan_records:

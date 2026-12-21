@@ -22,7 +22,7 @@ kena tabel 52 px di tab tersembunyi (CLAUDE.md).
 
 Tata letak untuk laptop: halaman ini satu-satunya yang lebar (app.py,
 HALAMAN_LEBAR). Filter satu baris, kartu angka, rincian berdampingan. Hitungan
-lama "Dari Omset ke Laba Bersih" (asumsi margin 12,8%) dilipat: laba asli dari
+lama "Dari Omset ke Laba Bersih" (asumsi margin 11%) dilipat: laba asli dari
 Kasir Pintar ada di tab Laba Mingguan, dan angka keduanya bisa berbeda jauh.
 """
 
@@ -38,7 +38,7 @@ import laba_mingguan as LM
 from gsheet_client import load_laporan, load_operasional, load_sortir
 
 JAKARTA = ZoneInfo("Asia/Jakarta")
-DEFAULT_MARGIN_PCT = 12.8  # dari analisis data riil Kasir Pintar April 2026
+DEFAULT_MARGIN_PCT = 11.0  # pilihan owner 2026-12-22 (dulu 12,8% dari data Kasir Pintar April 2026)
 
 judul_k, keluar_k = st.columns([6, 1], vertical_alignment="center")
 judul_k.title("📊 Laporan Operasional")
@@ -273,7 +273,7 @@ with st.expander("🧮 Hitungan cepat dengan asumsi margin (lama). Laba asli dar
         max_value=100.0,
         value=DEFAULT_MARGIN_PCT,
         step=0.1,
-        help="Default dari analisis data transaksi Kasir Pintar April 2026 (~12.8%). "
+        help="Default 11% (pilihan owner, Des 2026). "
              "Ubah kalau margin sekarang sudah beda -- semua angka di bawah ikut berubah.",
     )
 

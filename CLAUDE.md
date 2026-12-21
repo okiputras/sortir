@@ -233,7 +233,7 @@ Owner-only tab inside the **Laporan Operasional** menu; the owner wanted one men
     - Width comes from `width="container"`, not `st.altair_chart(use_container_width=…)`, which differs between Streamlit 1.50 and 1.59.
   - Then Laba per cabang | Dipindahkan Senin (or the stock-opname value in the month view), Bisa ditabung in full width, Perubahan harga in full width, Penjualan sesudah laporan kasir | Ke mana uangnya, and Barang.
   - Sections are named, not numbered, so captions say "bagian Perubahan harga", not "bagian 3".
-  - The Biaya operasional tab: filters in one row, four cards, category chart sorted by size beside the branch chart and daily trend. The old "Dari Omset ke Laba Bersih" estimate (assumed 12,8% margin) is folded into an expander, because its numbers can differ a lot from the real laba in Laba Mingguan.
+  - The Biaya operasional tab: filters in one row, four cards, category chart sorted by size beside the branch chart and daily trend. The old "Dari Omset ke Laba Bersih" estimate (assumed margin, default 11% since 2026-12-22; it was 12,8%) is folded into an expander, because its numbers can differ a lot from the real laba in Laba Mingguan.
 
 The owner asked on 2026-12-11 why net profit is ±Rp31 juta a month while cash + bank at month-end is under Rp10 juta. The page answers per week (Monday–Sunday) or per month, per branch. The math lives in `laba_mingguan.py` (pure functions, tested).
 - **Weekly routine:** on Monday the owner downloads last week's Kasir Pintar transaction report, one file per branch, and uploads it here. After closing on Sunday and at month-end (the stock-opname night), the owner enters cash held + bank balance.
