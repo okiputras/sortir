@@ -33,6 +33,7 @@ utk isi susulan -- lihat fungsi itu. Upload lewat UI tetap jalan seperti
 biasa utk nambah bulan/cabang berikutnya (ketiga periode sekaligus).
 """
 import json
+import math
 import os
 import re
 from datetime import datetime, timedelta
@@ -385,3 +386,56 @@ def hari_habis(stok, avg_qty_per_hari):
     if not avg_qty_per_hari or avg_qty_per_hari <= 0:
         return None
     return stok / avg_qty_per_hari
+
+
+# Cadangan Proyeksi Stok Habis untuk barang satuan (bukan kg-an), sejak
+# 2026-12-22. Stok target = laju*hari + z*akar(laju*hari): cadangan tumbuh
+# dengan akar jumlah yang diharapkan terjual, seperti naik-turun penjualan
+# barang eceran yang dibeli satu-satu. Uji mundur (tebak 1-20 Des 2026 dari data
+# s/d 30 Nov, stok untuk 10 hari, total stok disamakan dengan cara lama):
+# barang yang kehabisan SULFAT 27,8% -> 19,6%, PIRANHA 37,3% -> 28,6%. Cadangan
+# rata 20% memberi barang laris cadangan terlalu besar dan barang lambat
+# terlalu kecil. Cadangan dari naik-turun harian kalah (21,4% / 31,7%) dan
+# butuh data harian per barang yang tidak disimpan. z=1,28: SULFAT total stok
+# sama dengan cara lama (kehabisan 19,2%), PIRANHA +3,6% stok (kehabisan 24,6%).
+# Barang kg-an tetap cadangan persen: akar laju bergantung satuan (kg vs gram).
+KEKUATAN_CADANGAN = 1.28
+
+
+def laju_aman(laju, hari, z=KEKUATAN_CADANGAN) -> float:
+    """Laju per hari ditambah cadangan, sehingga laju_aman*hari = stok target
+    laju*hari + z*akar(laju*hari). 0 kalau tidak ada laju."""
+    if not laju or laju <= 0 or not hari or hari <= 0:
+        return 0.0
+    return laju + z * math.sqrt(laju / hari)
+
+
+def order_kemasan(perlu, isi):
+    """(jumlah kemasan, jumlah satuan) untuk menutup `perlu` satuan kalau barang
+    dibeli per kemasan isi `isi`. Dibulatkan ke ATAS: kurang satu biji pun butuh
+    satu kemasan utuh. Isi tidak diketahui atau <= 1: (None, perlu)."""
+    if not isi or isi <= 1:
+        return None, perlu
+    if not perlu or perlu <= 0:
+        return 0, 0
+    k = math.ceil(perlu / isi - 1e-9)
+    return k, k * isi
+
+
+def isi_kemasan_terbaru(rows) -> dict:
+    """{(cabang, nama_norm): (isi, satuan_beli)} dari tab Isi Kemasan. Baris
+    dengan Dicatat paling baru menang, jadi koreksi cukup menambah baris. Isi
+    1 atau kosong = dibeli satuan, tidak dibulatkan."""
+    out, kapan = {}, {}
+    for r in rows:
+        try:
+            isi = float(str(r.get("Isi", "")).replace(",", "."))
+        except ValueError:
+            continue
+        key = ((r.get("Cabang") or "").strip(), norm(r.get("Barang") or ""))
+        t = r.get("Dicatat") or ""
+        if key in kapan and t < kapan[key]:
+            continue
+        kapan[key] = t
+        out[key] = (isi, (r.get("Satuan Beli") or "").strip())
+    return out

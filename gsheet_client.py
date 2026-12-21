@@ -911,6 +911,24 @@ def append_saldo(rows: list[dict]) -> None:
     load_saldo.clear()
 
 
+# Isi kemasan beli per barang (karton/renceng), untuk membulatkan Rekomendasi
+# Order di Proyeksi Stok Habis (2026-12-22). Diisi dari pesanan Indogrosir yang
+# sudah dicocokkan ke barang Kasir Pintar; owner boleh menambah baris koreksi --
+# baris dengan Dicatat paling baru per (Cabang, Barang) yang dipakai.
+ISI_KEMASAN_SHEET = "Isi Kemasan"
+ISI_KEMASAN_HEADER = ["Cabang", "Barang", "Isi", "Satuan Beli", "Sumber", "Dicatat"]
+
+
+@st.cache_data(ttl=600, show_spinner=False)
+def load_isi_kemasan() -> list[dict]:
+    return _tab_teks(ISI_KEMASAN_SHEET, "Cabang")
+
+
+def append_isi_kemasan(rows: list[dict]) -> None:
+    _tambah_tab_teks(ISI_KEMASAN_SHEET, ISI_KEMASAN_HEADER, rows)
+    load_isi_kemasan.clear()
+
+
 @st.cache_data(ttl=300, show_spinner=False)
 def load_riwayat_harga() -> list[dict]:
     return _tab_teks(RIWAYAT_HARGA_SHEET, "Cabang")

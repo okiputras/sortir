@@ -93,6 +93,36 @@ def test_laju_saat_ada_barang_abaikan_bulan_stok_habis():
     assert SH.laju_saat_ada_barang([(0, 1.0), (1, 3.0)]) == 2.0   # genap: rata-rata dua tengah
 
 
+def test_laju_aman_cadangan_ikut_akar_laju():
+    # 10 hari: stok target = laju*10 + 1,28*akar(laju*10)
+    assert round(SH.laju_aman(10, 10) * 10, 1) == round(100 + 1.28 * 10, 1)   # laris: +12,8%
+    assert round(SH.laju_aman(0.4, 10) * 10, 2) == round(4 + 1.28 * 2, 2)      # lambat: +64%
+    assert SH.laju_aman(0, 10) == 0.0 and SH.laju_aman(None, 10) == 0.0
+    assert SH.laju_aman(2, 7, z=0) == 2
+
+
+def test_order_kemasan_dibulatkan_ke_atas():
+    assert SH.order_kemasan(41, 40) == (2, 80)      # kurang 1 biji = 1 karton utuh
+    assert SH.order_kemasan(40, 40) == (1, 40)
+    assert SH.order_kemasan(0, 40) == (0, 0)
+    assert SH.order_kemasan(7, None) == (None, 7)   # isi belum tercatat: apa adanya
+    assert SH.order_kemasan(7, 1) == (None, 7)      # dibeli satuan
+
+
+def test_isi_kemasan_baris_terbaru_menang():
+    rows = [
+        {"Cabang": "SULFAT", "Barang": "indomie goreng", "Isi": "40", "Satuan Beli": "CTN", "Dicatat": "2026-12-22 10:00:00"},
+        {"Cabang": "SULFAT", "Barang": "INDOMIE GORENG", "Isi": "20", "Satuan Beli": "PAK", "Dicatat": "2026-12-23 09:00:00"},
+        {"Cabang": "SULFAT", "Barang": "indomie goreng", "Isi": "99", "Satuan Beli": "CTN", "Dicatat": "2026-12-21 09:00:00"},
+        {"Cabang": "PIRANHA", "Barang": "Molto Cair", "Isi": "6", "Satuan Beli": "renceng", "Dicatat": "2026-12-22 10:00:00"},
+        {"Cabang": "PIRANHA", "Barang": "rusak", "Isi": "?", "Satuan Beli": "CTN", "Dicatat": "2026-12-22 10:00:00"},
+    ]
+    m = SH.isi_kemasan_terbaru(rows)
+    assert m[("SULFAT", SH.norm("indomie goreng"))] == (20.0, "PAK")
+    assert m[("PIRANHA", SH.norm("molto cair"))] == (6.0, "renceng")
+    assert ("PIRANHA", SH.norm("rusak")) not in m
+
+
 if __name__ == "__main__":
     uji = [f for n, f in sorted(globals().items()) if n.startswith("test_") and callable(f)]
     for f in uji:

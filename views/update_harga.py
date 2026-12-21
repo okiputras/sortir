@@ -23,7 +23,7 @@ import re
 import pandas as pd
 import streamlit as st
 
-from gsheet_client import clear_master_cache, get_spreadsheet, load_cabang, load_produk_values
+from gsheet_client import clear_master_cache, get_spreadsheet, load_cabang, load_isi_kemasan, load_produk_values
 import olshopin_sync as S
 import sales_history as SH
 from sales_upload import parse_transaksi
@@ -40,6 +40,10 @@ from sales_upload import parse_transaksi
 # PIRANHA/kg naik 50->55 (Sep 2026): siku-nya geser di data terbaru -- 50->55%
 # nambah service level 72.2->78.1% cuma dgn kelebihan stok +3.9pp, sesudah itu
 # datar (55->60% nambah 0.0pp service tapi +4pp kelebihan).
+#
+# Sejak 2026-12-22 Proyeksi Stok Habis hanya memakai buffer kg-an di sini. Barang
+# satuan memakai cadangan sebanding akar laju (SH.laju_aman, uji mundurnya di
+# sales_history.KEKUATAN_CADANGAN); Jadwal Sayur tetap memakai buffer persennya.
 DEFAULT_BUFFER = {
     ("SULFAT", "kg"): 40, ("SULFAT", "satuan"): 20,
     ("PIRANHA", "kg"): 55, ("PIRANHA", "satuan"): 20,
@@ -310,12 +314,13 @@ else:
                          "yang masih menaikkan akurasi banyak sebelum kelebihan stok melonjak "
                          "gak sepadan).",
                 )
-                buffer_pct_satuan = c7.number_input(
-                    "Buffer keamanan -- Satuan (%)", min_value=0, max_value=200,
-                    value=DEFAULT_BUFFER.get((cabang_pilih, "satuan"), FALLBACK_BUFFER), step=5,
-                    key=f"proyeksi_buffer_satuan_{cabang_pilih}",
-                    help="Satuan sudah dibulatkan ke atas, jadi biasanya butuh buffer lebih "
-                         "kecil drpd kg-an.",
+                kekuatan = c7.number_input(
+                    "Kekuatan cadangan -- Satuan", min_value=0.0, max_value=3.0,
+                    value=SH.KEKUATAN_CADANGAN, step=0.1, key="proyeksi_kekuatan",
+                    help="Cadangan barang satuan ikut besar-kecilnya penjualan: barang lambat dapat "
+                         "cadangan relatif lebih besar, barang laris lebih kecil. 1,28 = dari uji Des 2026, "
+                         "sekitar 1 dari 5 barang masih bisa kehabisan. Naikkan (mis. 1,5 atau 2) kalau "
+                         "terlalu sering kehabisan; stoknya ikut bertambah.",
                 )
                 bulan_dikecualikan = st.multiselect(
                     "Kecualikan bulan tertentu dari perhitungan (mis. bulan puasa)",
@@ -374,6 +379,17 @@ else:
                 cabang_pilih, months=BULAN_LIHAT_HABIS, exclude_bulan=bulan_dikecualikan,
             )
             bulan_6 = sorted([b for b in bulan_ada if b not in bulan_dikecualikan][:BULAN_LIHAT_HABIS])
+            # isi karton/renceng per barang, untuk membulatkan order ke kemasan beli
+            isi_map = SH.isi_kemasan_terbaru(load_isi_kemasan())
+
+            def _kemasan(n, perlu):
+                """(order satuan dibulatkan ke kemasan, teks kemasan) -- teks kosong
+                kalau isi kemasannya belum tercatat di tab Isi Kemasan."""
+                isi, sat = isi_map.get((cabang_pilih, n)) or isi_map.get((cabang_pilih, S._strip_kg(n))) or (None, "")
+                k, unit = SH.order_kemasan(perlu, isi)
+                if k is None:
+                    return perlu, ""
+                return unit, (f"{k} {sat or 'kemasan'} (isi {isi:g})" if k else "")
             baris, tanpa_histori, habis_laku = [], [], []
             for nama_ol, (harga_jual, stok) in catalog_cabang.items():
                 n = S.norm(nama_ol)
@@ -381,8 +397,8 @@ else:
                 _, flat, tren, slope = v if v else (None, 0.0, 0.0, 0.0)
                 n_hist = histori_map.get(n) or histori_map.get(S._strip_kg(n)) or 0
                 is_kg_item = S.is_kg(nama_ol)
-                buffer_pct = buffer_pct_kg if is_kg_item else buffer_pct_satuan
-                avg_dipakai = tren * (1 + buffer_pct / 100)
+                avg_dipakai = (tren * (1 + buffer_pct_kg / 100) if is_kg_item
+                               else SH.laju_aman(tren, hari_target, kekuatan))
                 hh = SH.hari_habis(stok, avg_dipakai)
                 arah = "↑" if slope > 0.01 else ("↓" if slope < -0.01 else "→")
                 # Kg-an tetap desimal (rata-rata kg per hari wajar berupa pecahan).
@@ -394,15 +410,16 @@ else:
                 # bukan cuma "berapa yg kurang sekarang" -- jadi begitu di-order, stoknya
                 # gak langsung nyentuh ambang urgent lagi besok-besoknya.
                 target_stok = avg_dipakai * hari_target
-                rekomendasi_order = bulat(max(0.0, target_stok - stok))
+                rekomendasi_order, kemasan = _kemasan(n, bulat(max(0.0, target_stok - stok)))
                 item = {
                     "Nama": nama_ol,
                     "Histori (bln)": n_hist,
                     "Stok Olshopin": stok,
                     "Rekomendasi Order": rekomendasi_order,
+                    "Kemasan": kemasan,
                     "Harga": harga_jual,
                     "Tren": arah,
-                    "Rata² Dipakai (+buffer)": bulat(avg_dipakai),
+                    "Rata² Dipakai (+cadangan)": bulat(avg_dipakai),
                     "Rata² Historis (flat)": bulat(flat),
                     "Proyeksi Habis (hari)": round(hh, 1) if hh is not None else None,
                 }
@@ -413,14 +430,17 @@ else:
                 laju = SH.laju_saat_ada_barang(seri)
                 idx_akhir = SH.bulan_terakhir_laku(seri)
                 if stok <= 0 and laju > 0 and idx_akhir is not None:
-                    laju_buffer = laju * (1 + buffer_pct / 100)
+                    laju_buffer = (laju * (1 + buffer_pct_kg / 100) if is_kg_item
+                                   else SH.laju_aman(laju, hari_target, kekuatan))
+                    order_habis, kemasan_habis = _kemasan(n, bulat(laju_buffer * hari_target))
                     b_akhir = bulan_6[idx_akhir] if idx_akhir < len(bulan_6) else ""
                     habis_laku.append({
                         "Nama": nama_ol,
                         "Stok Olshopin": stok,
                         "Terakhir laku": f"{BULAN_SINGKAT[int(b_akhir[5:7])]} {b_akhir[:4]}" if b_akhir else "-",
                         "Laku per hari (saat ada barang)": round(laju, 2),
-                        "Rekomendasi Order": bulat(laju_buffer * hari_target),
+                        "Rekomendasi Order": order_habis,
+                        "Kemasan": kemasan_habis,
                         "Harga": harga_jual,
                         "Omzet hilang per hari": round(laju * (harga_jual or 0)),
                     })
@@ -432,7 +452,9 @@ else:
                 f"Data penjualan **{cabang_pilih}** dipakai dari: {', '.join(bulan_dipakai_teks)} "
                 f"({len(bulan_dipakai_teks)} bulan"
                 + (f", {len(bulan_dikecualikan)} bulan dikecualikan" if bulan_dikecualikan else "")
-                + f"). Rata-rata dipakai sudah + buffer {buffer_pct_kg}% (kg-an) / {buffer_pct_satuan}% (satuan)."
+                + f"). Rata-rata dipakai sudah + cadangan: kg-an {buffer_pct_kg}%, barang satuan "
+                f"menurut lajunya (kekuatan {kekuatan:g}). Order dibulatkan ke karton/renceng kalau "
+                f"isinya tercatat di tab **Isi Kemasan** ({sum(1 for c, _ in isi_map if c == cabang_pilih)} barang {cabang_pilih})."
             )
 
             def _fmt_angka(x):
@@ -440,7 +462,7 @@ else:
                     return "-"
                 return f"{int(x)}" if float(x).is_integer() else f"{x:.2f}"
 
-            kolom_angka = ["Stok Olshopin", "Rekomendasi Order", "Rata² Dipakai (+buffer)", "Rata² Historis (flat)"]
+            kolom_angka = ["Stok Olshopin", "Rekomendasi Order", "Rata² Dipakai (+cadangan)", "Rata² Historis (flat)"]
 
             # 3 zona warna by seberapa dekat ke hari_target -- proporsional ke
             # hari_target-nya sendiri (bukan angka hari tetap), krn ambangnya
@@ -462,7 +484,8 @@ else:
                 st.caption(
                     "🔴 sangat mendesak · 🟠 mendesak · 🟡 mulai dekat ambang -- "
                     "kolom **Rekomendasi Order** = jumlah yg bikin stok cukup sampai "
-                    f"{hari_target} hari ke depan (bukan cuma nutup kekurangan hari ini)."
+                    f"{hari_target} hari ke depan (bukan cuma nutup kekurangan hari ini), "
+                    "sudah dibulatkan ke **Kemasan** kalau isi karton/renceng-nya tercatat."
                 )
                 df_urgent = pd.DataFrame(urgent)
                 styled_urgent = (
@@ -494,7 +517,7 @@ else:
                     "Stoknya 0 di Olshopin, jadi penjualan bulan-bulan terakhirnya ikut nol dan "
                     "daftar **Segera order** di atas menganggapnya tidak laku. Angka laku per hari "
                     f"diambil dari bulan-bulan saat barangnya masih terjual ({BULAN_LIHAT_HABIS} bulan "
-                    f"terakhir); **Rekomendasi Order** = cukup untuk {hari_target} hari + buffer. "
+                    f"terakhir); **Rekomendasi Order** = cukup untuk {hari_target} hari + cadangan. "
                     "Cek dulu satu per satu: **habis**, atau memang **sengaja tidak dijual lagi**? "
                     f"Kalau semuanya habis, omzet yang lewat ±{hilang_rp} per hari."
                 )
