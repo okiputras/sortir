@@ -243,6 +243,18 @@ def rakit(bulan, katalog):
                     "struk": round(s / n), "hari": len(v)}
         out["paruh"][cab] = {"p1": _paruh(lambda t: t <= batas),
                              "p2": _paruh(lambda t: t > batas)}
+        # Satu barang = satu kode, dengan nama terakhirnya sebagai label. Desember
+        # 2026 SULFAT mengganti banyak nama ("telur kg an" -> "TELUR KG AN",
+        # "lombok rawit kg an" -> "CABAI RAWIT KG AN"); kalau dikelompokkan per
+        # nama, barang yang sama terbaca turun lalu muncul sebagai barang baru.
+        label, kapan = {}, {}
+
+        def _kunci(r):
+            return r["kode"] or "nama:" + _norm_produk(r["nama"])
+        for r in rows:
+            kk = _kunci(r)
+            if r["tgl"] >= kapan.get(kk, ""):
+                kapan[kk] = r["tgl"]; label[kk] = r["nama"]
         # per kategori + 10 terlaris
         agg = collections.defaultdict(lambda: collections.defaultdict(lambda: [0.0, 0.0]))
         prod = collections.defaultdict(lambda: collections.defaultdict(lambda: [0.0, 0.0, 0.0]))
@@ -250,7 +262,7 @@ def rakit(bulan, katalog):
             k = kat.get(r["kode"]) or (r["kat_lama"] or "(belum berkategori)")
             a = agg[r["bulan"]][k]; a[0] += r["omzet"]; a[1] += r["untung"]
             if r["bulan"] == bulan:
-                p = prod[k][r["nama"]]
+                p = prod[k][_kunci(r)]
                 p[0] += r["qty"]; p[1] += r["omzet"]; p[2] += r["untung"]
         baris = []
         for k, v in agg[bulan].items():
@@ -261,7 +273,7 @@ def rakit(bulan, katalog):
                           "au": round(av[1]) if av else None,
                           "do": round((v[0] - av[0]) / av[0] * 100, 1) if av and av[0] else None,
                           "du": round((v[1] - av[1]) / av[1] * 100, 1) if av and av[1] else None,
-                          "top": [[n, round(x[0], 1), round(x[1]), round(x[2])]
+                          "top": [[label[n], round(x[0], 1), round(x[1]), round(x[2])]
                                   for n, x in sorted(prod[k].items(), key=lambda y: -y[1][1])[:10]]})
         baris.sort(key=lambda x: -x["o"])
         out["kat"][cab] = baris
@@ -270,25 +282,25 @@ def rakit(bulan, katalog):
         po = collections.defaultdict(lambda: collections.defaultdict(float))
         pq = collections.defaultdict(lambda: collections.defaultdict(float))
         for r in rows:
-            pu[r["bulan"]][r["nama"]] += r["untung"]
-            po[r["bulan"]][r["nama"]] += r["omzet"]
-            pq[r["bulan"]][r["nama"]] += r["qty"]
+            pu[r["bulan"]][_kunci(r)] += r["untung"]
+            po[r["bulan"]][_kunci(r)] += r["omzet"]
+            pq[r["bulan"]][_kunci(r)] += r["qty"]
 
         def _mg(b, n):
             o = po[b].get(n, 0)
             return round(pu[b].get(n, 0) / o * 100, 1) if o else None
         g = []
         for n in set(pu[bulan]) | set(pu[sblm]):
-            if n.strip().lower() in MIGRASI:
+            if label[n].strip().lower() in MIGRASI:
                 continue
-            g.append({"n": n, "d": round(pu[bulan].get(n, 0) - pu[sblm].get(n, 0)),
+            g.append({"n": label[n], "d": round(pu[bulan].get(n, 0) - pu[sblm].get(n, 0)),
                       "au": round(pu[sblm].get(n, 0)), "su": round(pu[bulan].get(n, 0)),
                       "am": _mg(sblm, n), "sm": _mg(bulan, n),
                       "aq": round(pq[sblm].get(n, 0), 1), "sq": round(pq[bulan].get(n, 0), 1)})
         g.sort(key=lambda x: x["d"])
         out["gerak"][cab] = {"turun": g[:8], "naik": g[-6:][::-1]}
         out["rugi"][cab] = sorted(
-            [{"n": n, "omzet": round(po[bulan][n]), "untung": round(pu[bulan][n]),
+            [{"n": label[n], "omzet": round(po[bulan][n]), "untung": round(pu[bulan][n]),
               "qty": round(pq[bulan][n], 1)}
              for n in po[bulan] if po[bulan][n] > 200_000 and pu[bulan][n] <= 0],
             key=lambda x: x["untung"])
