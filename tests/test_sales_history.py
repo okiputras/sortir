@@ -123,6 +123,47 @@ def test_isi_kemasan_baris_terbaru_menang():
     assert ("PIRANHA", SH.norm("rusak")) not in m
 
 
+def test_nama_lama_tetap_barang_yang_sama():
+    # Desember 2026 SULFAT: "lombok rawit kg an" diganti "CABAI RAWIT KG AN". Tab Produk
+    # (Jadwal Sayur) masih memakai nama lama, katalog Olshopin sudah nama baru.
+    rows = [_baris("2026-10", "lombok rawit kg an", 310, 31), _baris("2026-11", "lombok rawit kg an", 300, 30),
+            dict(_baris("2026-12", "CABAI RAWIT KG AN", 320, 31), **{"Nama Lain": "lombok rawit kg an"}),
+            _baris("2026-12", "bayam", 62, 31)]
+    _pakai(rows)
+    peta = SH.trend_avg_qty("PIRANHA", months=3, periode="Siang")
+    baru, lama = SH.norm("CABAI RAWIT KG AN"), SH.norm("lombok rawit kg an")
+    assert sorted(peta) == sorted([baru, SH.norm("bayam")])       # satu barang, bukan dua
+    assert peta.get(lama) == peta.get(baru) == peta[lama]
+    assert lama in peta
+    assert peta[baru][0] == "CABAI RAWIT KG AN"                     # nama terakhir yang tampil
+    assert abs(peta[baru][1] - 930 / 92) < 1e-9                     # tiga bulan dijumlah
+    assert SH.bulan_histori("PIRANHA", months=3, periode="Siang").get(lama) == 3
+    assert len(SH.monthly_series("PIRANHA", months=3, periode="Siang").get(lama)[1]) == 3
+
+
+def test_tambah_transaksi_per_kode_dengan_nama_terakhir():
+    import pandas as pd
+    df = pd.DataFrame({
+        "Timestamp": pd.to_datetime(["2026-11-30 08:00", "2026-12-20 13:00", "2026-12-21 07:00", "2026-12-21 09:00"]),
+        "Kode": ["lombokrawit", "lombokrawit", "8992770011060.0", ""],
+        "Nama": ["lombok rawit kg an", "CABAI RAWIT KG AN", "ajinomoto 50g", "titipan kue"],
+        "Jumlah": [2.0, 1.5, 3.0, 4.0],
+    })
+    agg, info = {}, {}
+    SH.tambah_transaksi(agg, info, df)
+    assert agg["2026-12"]["Total"] == {"lombokrawit": 1.5, "8992770011060": 3.0, "nama:titipan kue": 4.0}
+    assert agg["2026-11"]["Pagi"] == {"lombokrawit": 2.0} and agg["2026-12"]["Siang"] == {"lombokrawit": 1.5}
+    qty, lain = SH.per_nama(agg["2026-11"]["Total"], info)
+    assert qty == {"CABAI RAWIT KG AN": 2.0}                       # November ikut nama terakhir
+    assert lain == {"CABAI RAWIT KG AN": "lombok rawit kg an"}
+    # beda huruf besar/kecil saja tidak perlu dicatat sebagai nama lain
+    df2 = df.assign(Nama=["Ajinomoto 50G" if n == "ajinomoto 50g" else n for n in df["Nama"]])
+    agg2, info2 = {}, {}
+    SH.tambah_transaksi(agg2, info2, df2.iloc[[2]])
+    SH.tambah_transaksi(agg2, info2, df.iloc[[2]].assign(Timestamp=pd.to_datetime(["2026-12-01"])))
+    assert SH.per_nama(agg2["2026-12"]["Total"], info2)[1] == {}
+
+
 if __name__ == "__main__":
     uji = [f for n, f in sorted(globals().items()) if n.startswith("test_") and callable(f)]
     for f in uji:

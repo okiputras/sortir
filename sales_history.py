@@ -51,7 +51,14 @@ SHEET_NAME = "PenjualanBulanan"
 # benar apa adanya (zip berhenti di kolom ke-6, Periode dianggap kosong ->
 # "Total" lewat _periode_of) -- kalau disisipkan di tengah, baris lama jadi
 # geser kolom dan datanya rusak waktu dibaca ulang.
-HEADER = ["Cabang", "Bulan", "Produk", "Qty", "Hari", "Timestamp", "Periode"]
+HEADER = ["Cabang", "Bulan", "Produk", "Qty", "Hari", "Timestamp", "Periode", "Nama Lain"]
+# "Nama Lain" (1 Jan 2027, juga di ujung): nama-nama lama barang yang sama
+# (kode Kasir Pintar sama), dipisah PEMISAH_NAMA. Desember 2026 SULFAT
+# mengganti 545 nama barang ("lombok rawit kg an" -> "CABAI RAWIT KG AN"):
+# katalog Olshopin ikut nama baru, tab Produk (Jadwal Sayur) dan PIRANHA masih
+# nama lama. Penjualan dijumlahkan per kode dengan nama terakhir sebagai
+# Produk; pembaca di bawah menganggap nama lama sebagai barang yang sama.
+PEMISAH_NAMA = " | "
 SEED_FILE = os.path.join(os.path.dirname(__file__), "sales_history_seed.json")
 
 
@@ -86,6 +93,113 @@ def _rapikan(rows: list[dict]) -> list[dict]:
     return rows
 
 
+# ------------------------------------------------------------ satu barang = satu kode
+def kunci_barang(kode, nama) -> str:
+    """Kunci satu barang di transaksi: kode Kasir Pintar; nama (dinormalkan)
+    kalau kodenya kosong. Kode angka yang terbaca float ("8992770011060.0")
+    dirapikan dulu."""
+    k = str(kode if kode is not None else "").strip()
+    if re.fullmatch(r"\d+\.0", k):
+        k = k[:-2]
+    return k if k and k.lower() != "nan" else "nama:" + norm(nama)
+
+
+def tambah_transaksi(agg: dict, nama_info: dict, df) -> None:
+    """Jumlahkan transaksi (DataFrame parse_transaksi, sudah bebas duplikat)
+    per barang ke `agg` {bulan: {"tanggal": set, "Total"/"Pagi"/"Siang":
+    {kunci: qty}}}. `nama_info` {kunci: [waktu_terakhir, nama_terakhir,
+    semua_nama]} dikumpulkan lintas file, supaya nama yang ditulis adalah nama
+    TERAKHIR barang itu dan nama-nama lamanya tidak hilang."""
+    if df.empty:
+        return
+    df = df.assign(_kunci=[kunci_barang(k, n) for k, n in zip(df["Kode"], df["Nama"])])
+    akhir = df.sort_values("Timestamp").groupby("_kunci").tail(1)
+    for k, waktu, nama in zip(akhir["_kunci"], akhir["Timestamp"], akhir["Nama"]):
+        info = nama_info.setdefault(k, [waktu, nama, set()])
+        if waktu >= info[0]:
+            info[0], info[1] = waktu, nama
+    for k, nama_nama in df.groupby("_kunci")["Nama"].unique().items():
+        nama_info[k][2].update(str(n) for n in nama_nama)
+    for bulan, grp in df.groupby(df["Timestamp"].dt.strftime("%Y-%m")):
+        slot = agg.setdefault(bulan, {"tanggal": set(), "Total": {}, "Pagi": {}, "Siang": {}})
+        slot["tanggal"].update(grp["Timestamp"].dt.date)
+        potongan = {
+            "Total": grp,
+            "Pagi": grp[grp["Timestamp"].dt.hour < 12],
+            "Siang": grp[grp["Timestamp"].dt.hour >= 12],
+        }
+        for periode, bagian in potongan.items():
+            for k, qty in bagian.groupby("_kunci")["Jumlah"].sum().items():
+                slot[periode][k] = slot[periode].get(k, 0) + qty
+
+
+def per_nama(qty_per_kunci: dict, nama_info: dict) -> tuple:
+    """{kunci: qty} -> ({nama_terakhir: qty}, {nama_terakhir: "nama lama | ..."}).
+    Dua kode yang kebetulan bernama sama dijumlahkan, sama seperti dulu saat
+    penjualan dijumlahkan per nama."""
+    qty, lain = {}, {}
+    for k, q in qty_per_kunci.items():
+        _, label, semua = nama_info[k]
+        qty[label] = qty.get(label, 0) + q
+        lain.setdefault(label, set()).update(n for n in semua if norm(n) != norm(label))
+    return qty, {label: PEMISAH_NAMA.join(sorted(s)) for label, s in lain.items() if s}
+
+
+class _PetaNama(dict):
+    """{nama_norm: nilai} yang juga mengenali nama lama barang (kolom Nama
+    Lain): .get / [] / in lewat nama lama memberi isi yang sama dengan nama
+    terakhirnya. Iterasinya tetap satu kunci per barang, jadi tidak ada barang
+    yang terhitung dua kali."""
+
+    def __init__(self, isi=(), alias=None):
+        super().__init__(isi)
+        self.alias = alias or {}
+
+    def get(self, k, default=None):
+        return super().get(self.alias.get(k, k), default)
+
+    def __getitem__(self, k):
+        return super().__getitem__(self.alias.get(k, k))
+
+    def __contains__(self, k):
+        return super().__contains__(self.alias.get(k, k))
+
+
+def _kelompok_nama(rows) -> tuple:
+    """(kanon, tampil). kanon {nama_norm: nama_norm kanonik}: Produk dan Nama
+    Lain di baris mana pun yang saling terhubung = satu barang, dengan kunci
+    nama Produk di bulan TERBARU. tampil {kanonik: nama aslinya}. Upload lama
+    yang belum punya Nama Lain tetap tergabung lewat baris yang punya."""
+    induk = {}
+
+    def akar(x):
+        induk.setdefault(x, x)
+        while induk[x] != x:
+            induk[x] = induk[induk[x]]
+            x = induk[x]
+        return x
+
+    for r in rows:
+        utama = norm(r.get("Produk", ""))
+        if not utama:
+            continue
+        akar(utama)
+        for a in str(r.get("Nama Lain") or "").split(PEMISAH_NAMA.strip()):
+            a = norm(a)
+            if a and akar(a) != akar(utama):
+                induk[akar(a)] = akar(utama)
+    terbaru = {}
+    for r in rows:
+        nama = str(r.get("Produk", "")).strip()
+        if not nama:
+            continue
+        g, b = akar(norm(nama)), str(r.get("Bulan") or "")
+        if g not in terbaru or b > terbaru[g][0]:
+            terbaru[g] = (b, nama)
+    kanon = {x: norm(terbaru[akar(x)][1]) for x in list(induk) if akar(x) in terbaru}
+    return kanon, {norm(nama): nama for _, nama in terbaru.values()}
+
+
 def _load_seed_json() -> dict:
     if not os.path.exists(SEED_FILE):
         return {}
@@ -117,7 +231,10 @@ def _ws():
             w.append_rows([[r.get(c, "") for c in HEADER] for r in seed],
                            value_input_option="USER_ENTERED")
         return w
-    return sh.worksheet(SHEET_NAME)
+    w = sh.worksheet(SHEET_NAME)
+    if w.col_count < len(HEADER):  # sheet lama dibuat sebelum kolom Nama Lain ada
+        w.add_cols(len(HEADER) - w.col_count)
+    return w
 
 
 @st.cache_resource(ttl=600, show_spinner=False)
@@ -174,10 +291,12 @@ def bulan_terupload(cabang: str, periode: str = "Total") -> set:
 
 
 def replace_month(cabang: str, bulan: str, qty_per_produk: dict, hari: int,
-                   periode: str = "Total") -> None:
+                   periode: str = "Total", nama_lain: dict = None) -> None:
     """Timpa data (cabang, bulan, periode) ini dengan hasil parse baru --
     periode lain (mis. Total tetap utuh saat yang ditimpa cuma Pagi) tidak
-    kesenggol. qty_per_produk: {nama_produk_asli: qty_total}."""
+    kesenggol. qty_per_produk: {nama_produk_asli: qty_total}; nama_lain:
+    {nama_produk_asli: "nama lama | ..."} (lihat per_nama)."""
+    nama_lain = nama_lain or {}
     bulan = _bulan_rapi(bulan)
     ws = _ws()
     existing = _rapikan(ws.get_all_records())  # '2026-9' lama ikut tertimpa, bukan tertinggal dobel
@@ -187,7 +306,7 @@ def replace_month(cabang: str, bulan: str, qty_per_produk: dict, hari: int,
                     and _periode_of(r) == periode)]
     new_rows = [
         {"Cabang": cabang, "Bulan": bulan, "Periode": periode, "Produk": nama,
-         "Qty": qty, "Hari": hari, "Timestamp": ts}
+         "Qty": qty, "Hari": hari, "Timestamp": ts, "Nama Lain": nama_lain.get(nama, "")}
         for nama, qty in qty_per_produk.items()
     ]
     all_rows = kept + new_rows
@@ -223,6 +342,7 @@ def avg_daily_qty(cabang: str, months: int = 6, periode: str = "Total",
     if total_hari <= 0:
         return {}
 
+    kanon, tampil = _kelompok_nama(rows)
     qty_per_produk = {}  # nama_norm -> [qty_total, nama_display, bulan_paling_awal]
     for r in rows:
         if r.get("Bulan") not in bulan_terpilih:
@@ -230,9 +350,9 @@ def avg_daily_qty(cabang: str, months: int = 6, periode: str = "Total",
         nama = str(r.get("Produk", "")).strip()
         if not nama:
             continue
-        n = norm(nama)
+        n = kanon.get(norm(nama), norm(nama))
         b = r.get("Bulan")
-        slot = qty_per_produk.setdefault(n, [0.0, nama, b])
+        slot = qty_per_produk.setdefault(n, [0.0, tampil.get(n, nama), b])
         slot[0] += float(r.get("Qty") or 0)
         if b < slot[2]:
             slot[2] = b
@@ -245,7 +365,7 @@ def avg_daily_qty(cabang: str, months: int = 6, periode: str = "Total",
     # muncul di "Segera order" sampai benar-benar kehabisan.
     # Bulan kosong SESUDAH kemunculan pertama tetap ikut dibagi -- itu memang
     # hari jualan yang produknya ada tapi tidak laku (sama seperti monthly_series).
-    out = {}
+    out = _PetaNama(alias=kanon)
     for n, (qty, nama, bulan_mulai) in qty_per_produk.items():
         hari_hidup = sum(h for b, h in hari_per_bulan.items()
                          if b in bulan_terpilih and b >= bulan_mulai)
@@ -277,6 +397,7 @@ def monthly_series(cabang: str, months: int = 6, periode: str = "Total",
     bulan_terpilih = set(bulan_urut)
     idx_bulan = {b: i for i, b in enumerate(bulan_urut)}
 
+    kanon, tampil = _kelompok_nama(rows)
     qty_per_produk_per_bulan = {}  # nama_norm -> [nama_display, {bulan: qty}]
     for r in rows:
         b = r.get("Bulan")
@@ -285,11 +406,11 @@ def monthly_series(cabang: str, months: int = 6, periode: str = "Total",
         nama = str(r.get("Produk", "")).strip()
         if not nama:
             continue
-        n = norm(nama)
-        slot = qty_per_produk_per_bulan.setdefault(n, [nama, {}])
+        n = kanon.get(norm(nama), norm(nama))
+        slot = qty_per_produk_per_bulan.setdefault(n, [tampil.get(n, nama), {}])
         slot[1][b] = slot[1].get(b, 0.0) + float(r.get("Qty") or 0)
 
-    out = {}
+    out = _PetaNama(alias=kanon)
     for n, (nama, qty_bulan) in qty_per_produk_per_bulan.items():
         # Buang bulan SEBELUM kemunculan pertama produk ini -- itu artinya
         # produknya belum ada/belum dijual, bukan "terjual 0" (beda makna).
@@ -357,7 +478,7 @@ def trend_avg_qty(cabang: str, months: int = 6, periode: str = "Total",
     flat_map = avg_daily_qty(cabang, months=months, periode=periode, exclude_bulan=exclude_bulan)
     seri_map = monthly_series(cabang, months=months, periode=periode, exclude_bulan=exclude_bulan)
 
-    out = {}
+    out = _PetaNama(alias=getattr(flat_map, "alias", {}))
     for n, (nama, rata2_flat) in flat_map.items():
         seri = seri_map.get(n, (nama, []))[1]
         hasil = _linreg_nilai_terakhir(seri) if len(seri) >= min_bulan_tren else None
@@ -375,9 +496,9 @@ def bulan_histori(cabang: str, months: int = 6, periode: str = "Total",
     trend_avg_qty(). Dipakai untuk menandai produk yang taksirannya berdiri
     di atas data tipis: di bawah `min_bulan_tren` regresi tidak jalan sama
     sekali dan yang dipakai cuma rata-rata, jadi angkanya jauh lebih goyah."""
-    return {n: len(seri) for n, (_, seri) in
-            monthly_series(cabang, months=months, periode=periode,
-                           exclude_bulan=exclude_bulan).items()}
+    seri_map = monthly_series(cabang, months=months, periode=periode, exclude_bulan=exclude_bulan)
+    return _PetaNama({n: len(seri) for n, (_, seri) in seri_map.items()},
+                     alias=getattr(seri_map, "alias", {}))
 
 
 def hari_habis(stok, avg_qty_per_hari):

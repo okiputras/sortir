@@ -593,10 +593,12 @@ else:
             # begitu kontribusinya sudah diambil -- supaya yang menumpuk di
             # memori cuma satu file mentah + agregat (kecil), bukan seluruh
             # file yang diupload sekaligus.
-            # bulan -> {"tanggal": {date,...}, "Total"/"Pagi"/"Siang": {nama: qty}}
+            # bulan -> {"tanggal": {date,...}, "Total"/"Pagi"/"Siang": {kunci barang: qty}}
             # Pagi = sblm jam 12 (batch keluar jam 4 pagi), Siang = jam 12+
             # (batch tambahan keluar jam 12) -- dipakai halaman Jadwal Sayur.
-            agg = {}
+            # Dijumlahkan per kode barang dengan nama terakhirnya, sama dengan
+            # backfill_penjualan.py (lihat SH.tambah_transaksi).
+            agg, nama_info = {}, {}
             gagal = []
             catatan = []
             seen_baris = set()  # (Timestamp, Nama, Jumlah, Total) yg sudah kehitung
@@ -627,18 +629,8 @@ else:
                     seen_baris.update(k for k, is_baru in zip(kunci, baru_mask) if is_baru)
 
                     total_baris += len(df)
-                    for bulan, grp in df.groupby(df["Timestamp"].dt.strftime("%Y-%m")):
-                        slot = agg.setdefault(bulan, {"tanggal": set(), "Total": {}, "Pagi": {}, "Siang": {}})
-                        slot["tanggal"].update(grp["Timestamp"].dt.date)
-                        potongan = {
-                            "Total": grp,
-                            "Pagi": grp[grp["Timestamp"].dt.hour < 12],
-                            "Siang": grp[grp["Timestamp"].dt.hour >= 12],
-                        }
-                        for periode, bagian in potongan.items():
-                            for nama, qty in bagian.groupby("Nama")["Jumlah"].sum().items():
-                                slot[periode][nama] = slot[periode].get(nama, 0) + qty
-                    del df, grp, potongan  # lepas memori file ini sebelum lanjut ke file berikutnya
+                    SH.tambah_transaksi(agg, nama_info, df)
+                    del df  # lepas memori file ini sebelum lanjut ke file berikutnya
 
             for g in gagal:
                 st.warning(g)
@@ -651,7 +643,8 @@ else:
                     for bulan, slot in agg.items():
                         hari = len(slot["tanggal"])
                         for periode in ("Total", "Pagi", "Siang"):
-                            SH.replace_month(up_cabang, bulan, slot[periode], hari, periode=periode)
+                            qty_nama, lain = SH.per_nama(slot[periode], nama_info)
+                            SH.replace_month(up_cabang, bulan, qty_nama, hari, periode=periode, nama_lain=lain)
                         ringkasan.append((bulan, hari, len(slot["Total"])))
                 st.success(
                     f"✅ Tersimpan {total_baris:,} baris transaksi untuk {up_cabang}:".replace(",", ".")

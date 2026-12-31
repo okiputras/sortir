@@ -48,15 +48,16 @@ BATCH_SIZE = 3000  # baris per append_rows call
 MAX_RETRY = 5
 
 
-def build_agg(folder: str) -> dict:
-    """Replikasi PERSIS logic agregasi di views/update_harga.py (bagian
-    Upload Data Penjualan): dedupe baris identik (Timestamp+Nama+Jumlah+Total)
-    antar file dalam folder yang sama, lalu grup per bulan & pecah Pagi/Siang."""
+def build_agg(folder: str) -> tuple:
+    """Sama dengan unggahan di views/update_harga.py (bagian Upload Data
+    Penjualan): dedupe baris identik (Timestamp+Nama+Jumlah+Total) antar file
+    dalam folder yang sama, lalu jumlahkan per barang (kode Kasir Pintar) per
+    bulan & pecah Pagi/Siang (SH.tambah_transaksi). Hasil: (agg, nama_info)."""
     files = sorted(glob.glob(f"{folder}/*.xls"))
     if not files:
         raise SystemExit(f"Tidak ada file .xls di {folder}/ -- cek lagi foldernya.")
 
-    agg = {}
+    agg, nama_info = {}, {}
     seen_baris = set()
     for fp in files:
         with open(fp, "rb") as f:
@@ -66,19 +67,8 @@ def build_agg(folder: str) -> dict:
         baru_mask = [k not in seen_baris for k in kunci]
         df = df[baru_mask]
         seen_baris.update(k for k, is_baru in zip(kunci, baru_mask) if is_baru)
-
-        for bulan, grp in df.groupby(df["Timestamp"].dt.strftime("%Y-%m")):
-            slot = agg.setdefault(bulan, {"tanggal": set(), "Total": {}, "Pagi": {}, "Siang": {}})
-            slot["tanggal"].update(grp["Timestamp"].dt.date)
-            potongan = {
-                "Total": grp,
-                "Pagi": grp[grp["Timestamp"].dt.hour < 12],
-                "Siang": grp[grp["Timestamp"].dt.hour >= 12],
-            }
-            for periode, bagian in potongan.items():
-                for nama, qty in bagian.groupby("Nama")["Jumlah"].sum().items():
-                    slot[periode][nama] = slot[periode].get(nama, 0) + qty
-    return agg
+        SH.tambah_transaksi(agg, nama_info, df)
+    return agg, nama_info
 
 
 def _retry(fn, desc):
@@ -102,16 +92,21 @@ def main():
     all_rows = []
     for cabang, folder in FOLDERS.items():
         print(f"\n=== {cabang} ({folder}/) ===")
-        agg = build_agg(folder)
+        agg, nama_info = build_agg(folder)
+        n_ganti = sum(1 for _, label, semua in nama_info.values()
+                      if any(SH.norm(n) != SH.norm(label) for n in semua))
+        print(f"  {len(nama_info)} barang, {n_ganti} pernah berganti nama (nama terakhir dipakai)")
         for bulan in sorted(agg):
             hari = len(agg[bulan]["tanggal"])
             n_produk = len(agg[bulan]["Total"])
             print(f"  {bulan}: {hari} hari, {n_produk} produk")
             for periode in ("Total", "Pagi", "Siang"):
-                for nama, qty in agg[bulan][periode].items():
+                qty_nama, lain = SH.per_nama(agg[bulan][periode], nama_info)
+                for nama, qty in qty_nama.items():
                     all_rows.append({
                         "Cabang": cabang, "Bulan": bulan, "Periode": periode,
                         "Produk": nama, "Qty": qty, "Hari": hari, "Timestamp": ts,
+                        "Nama Lain": lain.get(nama, ""),
                     })
 
     print(f"\nTotal baris siap ditulis: {len(all_rows)}")

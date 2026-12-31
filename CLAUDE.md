@@ -103,6 +103,12 @@ A product out of stock sells nothing, so its trend drops to 0 and Proyeksi Stok 
 - On 2026-11-01 a leftover `yyyy-m` format made part of PIRANHA's September read as `2026-9`. Months sort as text, so `2026-9` counted as the newest month, and most products had 0 in it. PIRANHA's noon numbers in Jadwal Sayur stayed about a third too low until 2026-11-20.
 - `load_all` and `replace_month` now normalize every `Bulan` to `YYYY-MM`. Any new reader of this sheet must go through `load_all` or `_rapikan`.
 
+**One item = one Kasir Pintar code (since 2027-01-01).**
+- In December 2026 SULFAT renamed 429 items in Kasir Pintar (e.g. "lombok rawit kg an" → "CABAI RAWIT KG AN"). The Olshopin catalog follows the new names. The Produk tab (Jadwal Sayur) and PIRANHA still use the old ones.
+- Grouped per name, an item's history split in two. SULFAT's morning rawit forecast read 1,67 kg/day instead of ±3,6.
+- `backfill_penjualan.py` and the upload in `views/update_harga.py` now sum per code (`SH.tambah_transaksi`). `Produk` is the item's latest name, and its older names go in the last column, `Nama Lain`, separated by `" | "` (`SH.per_nama`).
+- `avg_daily_qty`, `monthly_series`, `trend_avg_qty` and `bulan_histori` merge Produk and Nama Lain into one item (`_kelompok_nama`). They return a `_PetaNama`: `.get` / `[]` / `in` by an old name give the same value, while iteration yields one key per item. Look items up with `.get`; never rebuild these maps into a plain dict keyed by name.
+
 ### Buffer & rounding conventions (shared by Jadwal Sayur and Proyeksi Stok Habis)
 
 Both features take `trend_avg_qty`'s trend value, add a safety buffer %, then round: kg-based quantities stay decimal (a fractional kg is real), satuan quantities round **up** (`math.ceil`) since "3.6 pcs" isn't actionable and over-preparing beats running out. Buffer % is hardcoded per `(cabang, tipe)` in each view's `DEFAULT_BUFFER` dict (`views/jadwal_sayur.py`, `views/update_harga.py`) — currently SULFAT 40%/20% and PIRANHA 55%/20% (kg/satuan). These came from a walk-forward backtest against real transaction data (hold out recent months, compare predicted vs. actual, find the buffer where accuracy stops improving cheaply), not from guessing — re-derive them the same way if they ever need revisiting rather than eyeballing new values.
