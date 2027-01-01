@@ -217,7 +217,7 @@ def test_beras_79_ke_80_senin_tercatat_sebagai_tambahan_modal():
     g, hari = unggah(lalu)
     awal = L.harga_untuk_disimpan({}, g, hari, "2026-12-07 08:00:00")
     assert [(r["Tanggal"], r["Harga Beli"]) for r in awal] == [("2026-11-30", 79000)]   # hanya baris awal
-    assert awal[0]["Qty per Minggu"] == 35.0
+    assert awal[0]["Qty per Minggu"] == 35.0 and awal[0]["Kategori"] == "beras"
     riwayat = L.riwayat_harga(awal)
     # unggah ulang file yang sama tidak menambah baris
     assert L.harga_untuk_disimpan(riwayat, g, hari, "2026-12-07 09:00:00") == []
@@ -233,18 +233,41 @@ def test_beras_79_ke_80_senin_tercatat_sebagai_tambahan_modal():
     u = u[0]
     assert (u["HB Awal"], u["HB Akhir"], u["Sejak"]) == (79000, 80000, date(2026, 12, 7))
     assert (u["Untung Awal"], u["Untung Akhir"]) == (2000, 1000)
-    assert u["Tambah Modal"] == 35 * 1000 and u["Dampak Laba"] == -35 * 1000
+    # beras dikulak 2× seminggu: modal tambahan = stok 3,5 hari (17,5 sak) × 1.000, sekali saja;
+    # dampak laba tetap per minggu
+    assert u["Hari Stok"] == 3.5 and u["Tambah Modal"] == 17.5 * 1000 and u["Dampak Laba"] == -35 * 1000
     assert u["Tanda"] == "⚠️ harga jual belum ikut naik"
     s = L.ringkas_perubahan([u])
-    assert s["Naik"] == 1 and s["Tanda"] == 1 and s["Tambah Modal"] == 35000
+    assert s["Naik"] == 1 and s["Tanda"] == 1 and s["Tambah Modal"] == 17500
     # minggu sebelumnya tidak ada perubahan
     assert L.perubahan_harga(riwayat, ["SULFAT"], date(2026, 11, 30), date(2026, 12, 6)) == []
 
     # harga jual ikut naik 1.000 di hari Rabu: modal tetap bertambah, laba kembali utuh
     ikut = L.riwayat_harga(awal + baru + [dict(baru[0], Tanggal="2026-12-09", **{"Harga Jual": 82000})])
     u = L.perubahan_harga(ikut, ["SULFAT"], date(2026, 12, 7), date(2026, 12, 13))[0]
-    assert u["Tambah Modal"] == 35000 and u["Dampak Laba"] == 0 and u["Tanda"] == ""
+    assert u["Tambah Modal"] == 17500 and u["Dampak Laba"] == 0 and u["Tanda"] == ""
     assert u["Sejak"] == date(2026, 12, 7)   # tanggal harga BELI berubah
+
+
+def test_tambah_modal_sekali_sebesar_stok_sekali_belanja():
+    # owner 2027-01-01: tomat 5.000 -> 18.000, laku 79 kg/minggu. Sayur dibeli 2 hari sekali,
+    # jadi modal tambahannya 79/7 x 2 x 13.000 sekali, bukan 79 x 13.000 tiap minggu.
+    rows = [{"Cabang": "SULFAT", "Kode": "T", "Nama": "TOMAT", "Tanggal": "2026-11-28", "Harga Beli": "5000",
+             "Harga Jual": "9000", "Qty per Minggu": "79", "Dicatat": "x"},   # baris lama tanpa Kategori
+            {"Cabang": "SULFAT", "Kode": "T", "Nama": "TOMAT", "Tanggal": "2026-12-30", "Harga Beli": "18000",
+             "Harga Jual": "23000", "Qty per Minggu": "79", "Dicatat": "x", "Kategori": "Sayuran"},
+            {"Cabang": "SULFAT", "Kode": "G", "Nama": "GULA", "Tanggal": "2026-11-28", "Harga Beli": "16500",
+             "Harga Jual": "17500", "Qty per Minggu": "70", "Dicatat": "x", "Kategori": "penyedap makanan"},
+            {"Cabang": "SULFAT", "Kode": "G", "Nama": "GULA", "Tanggal": "2026-12-28", "Harga Beli": "16000",
+             "Harga Jual": "17000", "Qty per Minggu": "70", "Dicatat": "x"}]
+    u = {x["Kode"]: x for x in L.perubahan_harga(L.riwayat_harga(rows), ["SULFAT"], date(2026, 12, 1), date(2026, 12, 31))}
+    assert u["T"]["Hari Stok"] == 2 and round(u["T"]["Tambah Modal"]) == round(79 / 7 * 2 * 13000)
+    # kategori lain tetap seminggu; baris terakhir tanpa kategori memakai yang tercatat sebelumnya
+    assert u["G"]["Hari Stok"] == 7 and u["G"]["Tambah Modal"] == -70 * 500
+    assert L.hari_stok("beras") == 3.5 and L.hari_stok("") == 7 and L.hari_stok(None) == 7
+    # harga gula turun: uangnya lepas dan menambah yang bisa ditabung
+    t = L.ringkas_perubahan(list(u.values()))["Tambah Modal"]
+    assert L.bisa_ditabung({"Laba Bersih": 1_000_000}, t) == 700_000 - t
 
 
 def test_riwayat_unggahan_beririsan_dan_tidak_berurutan():
@@ -293,8 +316,8 @@ def test_dipindahkan_senin_operasional_dan_70_persen_laba():
     assert a["Untuk Belanja"] == 106_800_000 - 14_550_000
     # harga beli naik Rp978 rb per minggu: cadangan dikurangi sebesar itu
     assert L.boleh_diambil(total, tambah_modal=978_000)["Cadangan"] == 5_250_000 - 978_000
-    # harga turun tidak menambah cadangan; minggu rugi = tanpa cadangan
-    assert L.boleh_diambil(total, tambah_modal=-500_000)["Cadangan"] == 5_250_000
+    # harga turun: uang yang lepas menambah cadangan; minggu rugi = tanpa cadangan
+    assert L.boleh_diambil(total, tambah_modal=-500_000)["Cadangan"] == 5_750_000
     rugi = dict(total, **{"Laba Bersih": -1_000_000})
     assert L.boleh_diambil(rugi)["Cadangan"] == 0 and L.boleh_diambil(rugi)["Operasional"] == 9_300_000
 
@@ -302,16 +325,16 @@ def test_dipindahkan_senin_operasional_dan_70_persen_laba():
 def test_bisa_ditabung_tetap_ditulis_kalau_minus():
     t = L.tabungan([
         {"Laba Bersih": 8_700_000, "Tambah Modal": 3_300_000, "Pribadi": 0, "Peralatan": 0},
-        # harga beli turun tidak menambah; uang pribadi lebih besar dari yang bisa ditabung
+        # harga beli turun menambah; uang pribadi lebih besar dari yang bisa ditabung
         {"Laba Bersih": 9_500_000, "Tambah Modal": -1_300_000, "Pribadi": 25_200_000, "Peralatan": 0},
         # minggu rugi: bisa ditabung minus, tidak dibatasi 0
         {"Laba Bersih": -1_000_000, "Tambah Modal": 0, "Pribadi": 0, "Peralatan": 4_160_000},
     ])
     assert round(t[0]["Bisa Ditabung"]) == 2_790_000 and t[0]["Sisa"] == t[0]["Bisa Ditabung"]
-    assert t[1]["Kenaikan Modal"] == 0 and round(t[1]["Bisa Ditabung"]) == 6_650_000
-    assert round(t[1]["Sisa"]) == 6_650_000 - 25_200_000
+    assert t[1]["Kenaikan Modal"] == -1_300_000 and round(t[1]["Bisa Ditabung"]) == 7_950_000
+    assert round(t[1]["Sisa"]) == 7_950_000 - 25_200_000
     assert round(t[2]["Bisa Ditabung"]) == -700_000 and round(t[2]["Sisa"]) == -4_860_000
-    assert round(t[2]["Dijumlah"]) == 2_790_000 + 6_650_000 - 25_200_000 - 700_000 - 4_160_000
+    assert round(t[2]["Dijumlah"]) == 2_790_000 + 7_950_000 - 25_200_000 - 700_000 - 4_160_000
     # kantong cadangan yang dipindahkan Senin tetap tidak pernah minus
     assert L.boleh_diambil({"Biaya Operasional": 0, "Laba Bersih": -1_000_000, "Laba Kotor": 0, "Dilaporkan": 0,
                             "Tidak Dilaporkan": 0, "Laci Keluar": 0})["Cadangan"] == 0

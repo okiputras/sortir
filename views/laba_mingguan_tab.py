@@ -253,7 +253,8 @@ def rekap(a: date, b: date) -> dict:
 
 
 def modal_naik(a: date, b: date) -> float:
-    """Tambahan modal per minggu karena harga beli berubah di rentang itu (bagian Perubahan harga)."""
+    """Tambahan modal (minus = uang lepas) karena harga beli berubah di rentang itu, sebesar stok sekali
+    belanja tiap barang (LM.HARI_STOK; bagian Perubahan harga)."""
     if (a, b) not in _modal:
         _modal[(a, b)] = (LM.ringkas_perubahan(LM.perubahan_harga(riwayat, cabang_list, a, b))["Tambah Modal"]
                           if riwayat else 0.0)
@@ -383,7 +384,8 @@ def air_terjun(t: dict, ambil, gelap: bool = False) -> alt.Chart:
     if ambil:
         langkah += [
             ("Ke kantong\ntabungan", -ambil["Cadangan"], "Dipindahkan ke kantong",
-             f"{LM.PERSEN_CADANGAN}% laba bersih dikurangi kenaikan modal. Dipindahkan Senin; milik Anda."),
+             f"{LM.PERSEN_CADANGAN}% laba bersih, dikurangi tambah modal kalau harga beli naik (ditambah kalau "
+             "turun). Dipindahkan Senin; milik Anda."),
             ("Tetap di\nuang belanja", t["Laba Bersih"] - ambil["Cadangan"], "Laba",
              "Sisa laba bersih: modal tambahan karena harga beli naik, dan bantalan belanja."),
         ]
@@ -469,7 +471,8 @@ with kanan, st.container(border=True):
                   help="Jatah gaji, sewa, listrik, wifi, bonus, dan uang rumah tangga untuk minggu ini. Dibayar akhir "
                        "bulan dari kantong ini.")
         a2.metric("Ke kantong tabungan", rp(ambil["Cadangan"]),
-                  help=f"{LM.PERSEN_CADANGAN}% laba bersih, dikurangi kenaikan modal kalau harga beli naik.")
+                  help=f"{LM.PERSEN_CADANGAN}% laba bersih, dikurangi tambah modal kalau harga beli naik, ditambah "
+                       "kalau harga beli turun.")
         st.markdown(f"💡 {GAJI_DARI_OPERASIONAL}")
         st.markdown(
             f"Uang masuk **{rp(ambil['Uang Masuk'])}** (setoran Laporan Harian {rp(ambil['Setoran'])} + penjualan "
@@ -484,10 +487,15 @@ with kanan, st.container(border=True):
                 "Laba bersih minggu ini tidak positif, jadi tidak ada yang masuk kantong tabungan. Cek penjualan, kenaikan harga beli, "
                 "atau biaya besar minggu ini."
             )
-        elif ambil["Kenaikan Modal"] > 0:
+        elif ambil["Kenaikan Modal"] >= 500:
             st.caption(
                 f"Tabungan sudah dikurangi {rp(ambil['Kenaikan Modal'])} karena harga beli naik (bagian Perubahan "
-                "harga): membeli ulang barang yang sama butuh uang lebih banyak."
+                "harga): membeli ulang stok sekali belanja butuh uang lebih banyak."
+            )
+        elif ambil["Kenaikan Modal"] <= -500:
+            st.caption(
+                f"Tabungan sudah ditambah {rp(-ambil['Kenaikan Modal'])} karena harga beli turun (bagian Perubahan "
+                "harga): membeli ulang stok sekali belanja butuh uang lebih sedikit."
             )
         st.caption(
             f"Kantong tabungan {LM.PERSEN_CADANGAN}% laba bersih; sisanya tetap di uang belanja sebagai bantalan, "
@@ -682,12 +690,12 @@ def grafik_tabungan(baris: list, gelap: bool = False) -> alt.Chart:
 
 with st.container(border=True):
     judul("🐷 Bisa ditabung",
-          f"Bisa ditabung = {LM.PERSEN_CADANGAN}% laba bersih − kenaikan modal: jatah kantong tabungan yang dipindahkan "
-          "Senin. Uang yang keluar untuk pribadi dan peralatan (Pengeluaran Operasional) dikurangkan, karena uangnya "
-          "tidak lagi di toko. Minus tetap ditulis: periode itu lebih banyak yang keluar daripada yang bisa ditabung.")
+          f"Bisa ditabung = {LM.PERSEN_CADANGAN}% laba bersih − tambah modal (minus kalau harga beli turun): jatah "
+          "kantong tabungan yang dipindahkan Senin. Uang yang keluar untuk pribadi dan peralatan (Pengeluaran "
+          "Operasional) dikurangkan, karena uangnya tidak lagi di toko. Minus tetap ditulis: periode itu lebih banyak yang keluar daripada yang bisa ditabung.")
     n1, n2, n3, n4 = st.columns(4)
     n1.metric(f"Bisa ditabung {satuan} ini", rp(ini["Bisa Ditabung"]), **setinggi,
-              help=f"{LM.PERSEN_CADANGAN}% × laba bersih {rp(ini['Laba Bersih'])} − kenaikan modal "
+              help=f"{LM.PERSEN_CADANGAN}% × laba bersih {rp(ini['Laba Bersih'])} − tambah modal "
                    f"{rp(ini['Kenaikan Modal'])}.")
     n2.metric("Keluar: pribadi & peralatan", rp(-ini["Keluar"]), **setinggi,
               help=ini["Untuk Apa"] or "Tidak ada uang pribadi atau peralatan yang dicatat di periode ini.")
@@ -696,7 +704,7 @@ with st.container(border=True):
     n4.metric(f"Dijumlah sejak {tg(mulai_tabung)}", rp(ini["Dijumlah"]), **setinggi,
               help="Sisa semua periode sejak laporan Kasir Pintar pertama, kalau aturan kantong tabungan sekarang dipakai. "
                    "Sebelum Desember tabungan belum dipisah ke kantong, jadi uangnya ikut terpakai belanja/stok. "
-                   "Per minggu dan per bulan bisa beda sedikit: kenaikan modal dibandingkan awal dan akhir "
+                   "Per minggu dan per bulan bisa beda sedikit: tambah modal dibandingkan awal dan akhir "
                    "periodenya masing-masing.")
     st.markdown("**Bisa ditabung per minggu, dijumlah per bulan**")
     st.dataframe(tabel_minggu_bulan(), hide_index=True, width="stretch",
@@ -750,7 +758,7 @@ with st.container(border=True):
     with st.expander(f"Rincian per {satuan} ({len(tabung)} {satuan} sejak {tg(mulai_tabung)})"):
         rinci = pd.DataFrame([{
             "Periode": x["Periode"] + (" · berjalan" if x["Berjalan"] else ""),
-            "Laba bersih": round(x["Laba Bersih"]), "Kenaikan modal": round(x["Kenaikan Modal"]),
+            "Laba bersih": round(x["Laba Bersih"]), "Tambah modal": round(x["Kenaikan Modal"]),
             "Bisa ditabung": round(x["Bisa Ditabung"]),
             "Perkiraan": round(x["Perkiraan"]) if x["Perkiraan"] is not None else None,
             "Pribadi & peralatan": -round(x["Keluar"]), "Untuk apa": x["Untuk Apa"],
@@ -759,7 +767,7 @@ with st.container(border=True):
         if not ada_perkiraan:
             rinci = rinci.drop(columns=["Perkiraan"])
         st.dataframe(rinci, hide_index=True, width="stretch", column_config={
-            "Periode": st.column_config.TextColumn(pinned=True), "Laba bersih": RUPIAH, "Kenaikan modal": RUPIAH,
+            "Periode": st.column_config.TextColumn(pinned=True), "Laba bersih": RUPIAH, "Tambah modal": RUPIAH,
             "Bisa ditabung": RUPIAH, "Perkiraan": RUPIAH, "Pribadi & peralatan": RUPIAH, "Sisa": RUPIAH,
             "Dijumlah": RUPIAH, "Untuk apa": st.column_config.TextColumn(width="medium")})
 
@@ -781,21 +789,24 @@ with st.container(border=True):
                               + (f" ({persen((u['HB Akhir'] / u['HB Awal'] - 1) * 100)})" if u["HB Awal"] else ""),
                 "Harga jual": f"{harga(u['HJ Awal'])} → {harga(u['HJ Akhir'])}",
                 "Untung/unit": f"{harga(u['Untung Awal'])} → {harga(u['Untung Akhir'])}",
-                "Modal/minggu": round(u["Tambah Modal"]), "Laba/minggu": round(u["Dampak Laba"]),
-                "Terjual/minggu": u["Qty per Minggu"],
+                "Tambah modal": round(u["Tambah Modal"]), "Laba/minggu": round(u["Dampak Laba"]),
+                "Terjual/minggu": u["Qty per Minggu"], "Stok (hari)": u["Hari Stok"],
             } for u in daftar])
 
         kolom_harga = {"Barang": st.column_config.TextColumn(pinned=True),
-                       "Catatan": st.column_config.TextColumn(width="medium"), "Modal/minggu": RUPIAH,
-                       "Laba/minggu": RUPIAH, "Terjual/minggu": st.column_config.NumberColumn(format="%.1f")}
+                       "Catatan": st.column_config.TextColumn(width="medium"), "Tambah modal": RUPIAH,
+                       "Laba/minggu": RUPIAH, "Terjual/minggu": st.column_config.NumberColumn(format="%.1f"),
+                       "Stok (hari)": st.column_config.NumberColumn(format="%.1f")}
         if not beli:
             st.caption("Tidak ada harga beli yang berubah di periode ini (untuk hari yang laporannya sudah diunggah).")
         else:
             h1, h2, h3, h4 = st.columns(4)
             h1.metric("Harga beli naik", f"{s_harga['Naik']} barang")
             h2.metric("Harga beli turun", f"{s_harga['Turun']} barang")
-            h3.metric("Modal per minggu", rp_tanda(s_harga["Tambah Modal"]),
-                      help="Uang tambahan untuk membeli jumlah barang yang sama tiap minggu, kalau harga baru bertahan.")
+            h3.metric("Tambah modal", rp_tanda(s_harga["Tambah Modal"]),
+                      help="Uang tambahan, sekali saja, untuk membeli ulang stok sekali belanja dengan harga baru: "
+                           "sayur dan buah 2 hari penjualan, beras 3,5 hari (kulak 2× seminggu), barang lain "
+                           "seminggu. Minus = harga turun, uangnya lepas dan menambah tabungan.")
             h4.metric("Laba per minggu", rp_tanda(s_harga["Dampak Laba Beli"]),
                       help="Perubahan untung kalau penjualan tetap: nol kalau harga jual naik sama besar dengan harga beli.")
             if len(cabang_list) > 1:
@@ -818,7 +829,8 @@ with st.container(border=True):
             if jual:
                 with st.expander(f"Harga jual berubah tanpa perubahan harga beli: {len(jual)} barang, laba "
                                  f"{rp_tanda(sum(u['Dampak Laba'] for u in jual))}/minggu"):
-                    st.dataframe(tabel_harga(jual).drop(columns=["Modal/minggu"]), hide_index=True, width="stretch",
+                    st.dataframe(tabel_harga(jual).drop(columns=["Tambah modal", "Stok (hari)"]), hide_index=True,
+                                 width="stretch",
                                  column_config=kolom_harga)
         with e2:
             beku_cab = [LM.harga_beli_beku(riwayat, c, sampai) for c in cabang_list]

@@ -17,7 +17,8 @@ per minggu (Senin–Minggu) dan per bulan, dari dua sisi:
      yang owner isi. Selisihnya terserap ke stok atau keluar tanpa catatan
      (jembatan_uang).
   3. Perubahan harga: tiap barang, kapan harga beli/jualnya berubah, dan
-     dampaknya per minggu ke modal dan laba (riwayat_harga, perubahan_harga).
+     dampaknya ke modal (sebanyak stok yang dibeli sekali belanja, lihat
+     HARI_STOK) dan ke laba per minggu (riwayat_harga, perubahan_harga).
 
 Kategori Pengeluaran Operasional dibagi dua (keputusan owner 2026-12-11):
 biaya yang mengurangi laba, dan tiga kategori yang dicatat tetapi BUKAN biaya
@@ -688,10 +689,12 @@ def riwayat_harga(rows: list) -> dict:
     for barang, d in sorted(per_tgl):
         r = per_tgl[(barang, d)]
         e = {"Tanggal": d, "HB": rp(r.get("Harga Beli")), "HJ": rp(r.get("Harga Jual")),
-             "Qty": rp(r.get("Qty per Minggu")), "Nama": str(r.get("Nama", ""))}
+             "Qty": rp(r.get("Qty per Minggu")), "Nama": str(r.get("Nama", "")),
+             "Kategori": str(r.get("Kategori", "") or "").strip().lower()}
         ev = out[barang]
         if ev and (ev[-1]["HB"], ev[-1]["HJ"]) == (e["HB"], e["HJ"]):
             ev[-1]["Qty"], ev[-1]["Nama"] = e["Qty"], e["Nama"]
+            ev[-1]["Kategori"] = e["Kategori"] or ev[-1]["Kategori"]
             continue
         ev.append(e)
     return dict(out)
@@ -712,13 +715,15 @@ def harga_untuk_disimpan(riwayat: dict, unggahan: dict, hari_disimpan: set, wakt
             hari_cab[cab].append(d)
     baru = []
     for cab, hari in hari_cab.items():
-        seri, qty, nama = defaultdict(dict), defaultdict(float), {}
+        seri, qty, nama, kategori = defaultdict(dict), defaultdict(float), {}, {}
         for d in hari:
             for kode, hrg in unggahan["harga"][(cab, d)].items():
                 seri[kode][date.fromisoformat(d)] = hrg
             for kode, p in unggahan["produk"].get((cab, d), {}).items():
                 qty[kode] += p[2]
                 nama[kode] = p[0]
+                if p[1] and p[1] != "(kosong)":
+                    kategori[kode] = p[1]
         for kode, dari_file in seri.items():
             tersimpan = {e["Tanggal"]: (e["HB"], e["HJ"]) for e in riwayat.get((cab, kode), [])}
             gabung = {**tersimpan, **dari_file}
@@ -730,9 +735,26 @@ def harga_untuk_disimpan(riwayat: dict, unggahan: dict, hari_disimpan: set, wakt
                         "Cabang": cab, "Kode": kode, "Nama": nama.get(kode, kode), "Tanggal": d.isoformat(),
                         "Harga Beli": hrg[0], "Harga Jual": hrg[1],
                         "Qty per Minggu": round(qty[kode] / len(hari) * 7, 1), "Dicatat": waktu,
+                        "Kategori": kategori.get(kode, ""),
                     })
                 sebelum = hrg
     return baru
+
+
+# Berapa hari penjualan yang dibeli sekali belanja, per kategori Kasir Pintar
+# (owner 2027-01-01). Kenaikan harga beli hanya sekali menambah modal: sebanyak
+# stok yang dibeli ulang dengan harga baru, bukan tiap hari, dan harga turun
+# melepas uang sebesar itu lagi. Sayur dibeli Zahroni ke pasar tiap hari, tapi
+# timun, sawi putih, kentang dll 2 hari sekali, jadi diambil 2 hari supaya aman.
+# Beras dikulak 2× seminggu (Senin/Selasa dan Jumat/Sabtu) = 3,5 hari. Kategori
+# lain (dan yang kategorinya kosong) tetap seminggu. Desember 2026: tambah modal
+# Rp10,7 jt dengan seminggu untuk semua barang, ±Rp5,0 jt dengan aturan ini.
+HARI_STOK = {"sayuran": 2, "buah": 2, "beras": 3.5}
+HARI_STOK_LAIN = 7
+
+
+def hari_stok(kategori) -> float:
+    return HARI_STOK.get(str(kategori or "").strip().lower(), HARI_STOK_LAIN)
 
 
 def perubahan_harga(riwayat: dict, cabang_list: list, dari: date, sampai: date) -> list:
@@ -740,11 +762,12 @@ def perubahan_harga(riwayat: dict, cabang_list: list, dari: date, sampai: date) 
     berlaku sebelum `dari`, atau hari jual pertamanya kalau riwayatnya baru
     mulai di periode ini) dibanding harga di akhir periode.
 
-    Dampak per minggu, dengan jumlah terjual per minggu dari unggahan terakhir:
-        tambahan modal = qty/minggu × (harga beli akhir − awal)
-            uang tambahan untuk membeli jumlah barang yang sama
+    Dengan jumlah terjual per minggu dari unggahan terakhir:
+        tambahan modal = qty/minggu ÷ 7 × hari stok × (harga beli akhir − awal)
+            uang tambahan untuk membeli ulang stok sekali belanja dengan
+            harga baru (HARI_STOK); minus = harga turun, uangnya lepas
         dampak laba    = qty/minggu × (untung per unit akhir − awal)
-            nol kalau harga jual naik sama besar dengan harga beli"""
+            per minggu; nol kalau harga jual naik sama besar dengan harga beli"""
     hasil = []
     for (cab, kode), ev in riwayat.items():
         if cab not in cabang_list:
@@ -770,11 +793,14 @@ def perubahan_harga(riwayat: dict, cabang_list: list, dari: date, sampai: date) 
         else:
             tanda = ""
         qty = akhir["Qty"]
+        # baris lama (sebelum kolom Kategori ada) kosong: pakai kategori terakhir yang tercatat
+        kategori = next((e["Kategori"] for e in reversed(ev) if e.get("Kategori")), "")
+        hari = hari_stok(kategori)
         hasil.append({
             "Cabang": cab, "Kode": kode, "Nama": akhir["Nama"], "Sejak": berubah[-1]["Tanggal"], "Kali": len(berubah),
             "HB Awal": awal["HB"], "HB Akhir": akhir["HB"], "HJ Awal": awal["HJ"], "HJ Akhir": akhir["HJ"],
-            "Untung Awal": u0, "Untung Akhir": u1, "Qty per Minggu": qty,
-            "Tambah Modal": qty * d_hb, "Dampak Laba": qty * (u1 - u0),
+            "Untung Awal": u0, "Untung Akhir": u1, "Qty per Minggu": qty, "Kategori": kategori, "Hari Stok": hari,
+            "Tambah Modal": qty / 7 * hari * d_hb, "Dampak Laba": qty * (u1 - u0),
             "Harga Beli Berubah": d_hb != 0, "Tanda": tanda,
         })
     return sorted(hasil, key=lambda h: (-abs(h["Tambah Modal"]), -abs(h["Dampak Laba"])))
@@ -846,15 +872,17 @@ PERSEN_CADANGAN = 70
 def boleh_diambil(total: dict, tambah_modal: float = 0.0, persen: float = PERSEN_CADANGAN) -> dict:
     """Yang dipindahkan dari uang belanja untuk satu periode (rekap_periode
     "Total"): jatah biaya operasional + persen × laba bersih. Kalau harga beli
-    naik (perubahan_harga, tambah modal per minggu), cadangan dikurangi
-    sebesar itu, karena membeli ulang barang yang sama butuh uang lebih
-    banyak. Cadangan tidak pernah minus: minggu rugi = tidak ada cadangan.
+    naik (perubahan_harga, tambah modal sebesar stok sekali belanja), cadangan
+    dikurangi sebesar itu, karena membeli ulang barang yang sama butuh uang
+    lebih banyak; kalau harga beli turun, uang yang lepas itu menambah
+    cadangan (owner 2027-01-01). Cadangan tidak pernah minus: minggu rugi =
+    tidak ada cadangan.
 
     Uang masuk = setoran Laporan Harian (Cash − uang keluar dari laci) +
     penjualan sesudah kasir menghitung (Tidak Dilaporkan), yang diterima owner
     langsung."""
     ops = total["Biaya Operasional"]
-    naik = max(0.0, tambah_modal)
+    naik = tambah_modal
     cadangan = max(0.0, bisa_ditabung(total, tambah_modal, persen))
     jumlah = ops + cadangan
     setoran = total["Dilaporkan"] - total["Laci Keluar"]
@@ -875,10 +903,10 @@ def boleh_diambil(total: dict, tambah_modal: float = 0.0, persen: float = PERSEN
 # peralatan dikurangkan sebagai "keluar": uangnya tidak lagi ada di toko,
 # walaupun bukan biaya (emas tetap tabungan, hanya di luar toko).
 def bisa_ditabung(total: dict, tambah_modal: float = 0.0, persen: float = PERSEN_CADANGAN) -> float:
-    """persen × laba bersih − kenaikan modal; minus kalau laba bersih minus
-    atau harga beli naik lebih besar dari jatah cadangan. Harga beli turun
-    tidak menambah (sama dengan boleh_diambil)."""
-    return persen / 100 * total["Laba Bersih"] - max(0.0, tambah_modal)
+    """persen × laba bersih − tambah modal; minus kalau laba bersih minus
+    atau harga beli naik lebih besar dari jatah cadangan. Tambah modal minus
+    (harga beli turun) menambah, sama dengan boleh_diambil."""
+    return persen / 100 * total["Laba Bersih"] - tambah_modal
 
 
 def tabungan(periode: list, persen: float = PERSEN_CADANGAN) -> list:
@@ -890,7 +918,7 @@ def tabungan(periode: list, persen: float = PERSEN_CADANGAN) -> list:
         bisa = bisa_ditabung(p, p["Tambah Modal"], persen)
         keluar = p["Pribadi"] + p["Peralatan"]
         jumlah += bisa - keluar
-        hasil.append({**p, "Kenaikan Modal": max(0.0, p["Tambah Modal"]), "Bisa Ditabung": bisa,
+        hasil.append({**p, "Kenaikan Modal": p["Tambah Modal"], "Bisa Ditabung": bisa,
                       "Keluar": keluar, "Sisa": bisa - keluar, "Dijumlah": jumlah})
     return hasil
 

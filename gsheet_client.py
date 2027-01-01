@@ -866,9 +866,11 @@ SALDO_SHEET = "Saldo Uang"
 SALDO_HEADER = ["Tanggal", "Tunai", "Rekening", "Catatan", "Dicatat", "Cadangan"]
 # Harga beli & jual tiap barang, hanya saat berubah (laba_mingguan.riwayat_harga).
 # ±55 baris per cabang per minggu; Kode ditulis RAW supaya barcode tetap teks.
+# Kategori (kategori Kasir Pintar, ditambah 2027-01-01 di ujung) menentukan
+# berapa hari stok yang dibeli sekali belanja (laba_mingguan.HARI_STOK).
 RIWAYAT_HARGA_SHEET = "Riwayat Harga"
 RIWAYAT_HARGA_HEADER = [
-    "Cabang", "Kode", "Nama", "Tanggal", "Harga Beli", "Harga Jual", "Qty per Minggu", "Dicatat",
+    "Cabang", "Kode", "Nama", "Tanggal", "Harga Beli", "Harga Jual", "Qty per Minggu", "Dicatat", "Kategori",
 ]
 
 
